@@ -226,6 +226,7 @@ async function createWhopCheckout(env, user, planCode, billingCycle) {
         headers: { Authorization: `Bearer ${env.WHOP_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
             account_id: 'biz_9YjNmWoJXjN4t7',
+            allow_promo_codes: true,
             mode: 'payment',
             redirect_url: `https://craftershorizon.pages.dev/confirm?plan=${planCode}&cycle=${billingCycle}`,
             metadata: { user_id: user.id, user_email: user.email, plan_code: planCode, billing_cycle: billingCycle },

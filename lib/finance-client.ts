@@ -33,6 +33,9 @@ export type ScannedReceipt = {
   detectedCurrency: Currency
   category: string
   date: string
+  recordType: 'subscription' | 'transaction'
+  billingCycle: Subscription['billing_cycle'] | null
+  nextBillingAt: string
 }
 
 export function toApiDate(value: string) {

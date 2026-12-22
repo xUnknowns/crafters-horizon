@@ -171,7 +171,7 @@ export default function Page() {
         <AnimatePresence mode="wait"><motion.div key={screen} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: .2 }} className="mx-auto max-w-[1440px] px-4 py-7 sm:px-7 sm:py-9 lg:px-10">
           {screen === 'dashboard' && <Dashboard t={t} currency={currency} rates={rates} locale={locale} dateLabel={today ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(today) : ''} firstName={user?.first_name || ''} lastName={user?.last_name || ''} username={user?.username || ''} token={sessionToken} onFinance={chooseFinance} onScanner={openReceiptScanner} onPlans={() => navigate('plans')} />}
           {screen === 'finance' && <FinanceWorkspace screen="finance" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
-          {screen === 'receipt' && <ReceiptScanner t={t} inputRef={inputRef} plan={plan} token={sessionToken} locale={locale} currency={currency} rates={rates} redirectToPlans={redirectToPlans} onSaved={() => navigate('finance')} />}
+          {screen === 'receipt' && <ReceiptScanner t={t} inputRef={inputRef} plan={plan} token={sessionToken} locale={locale} currency={currency} rates={rates} redirectToPlans={redirectToPlans} onSaved={(destination) => navigate(destination)} />}
           {screen === 'subscriptions' && <FinanceWorkspace screen="subscriptions" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'budgets' && <FinanceWorkspace screen="budgets" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'plans' && <PlansBilling t={t} token={sessionToken} locale={locale} refreshVersion={plansVisit} onExplorePlans={() => void redirectToPlans()} onSnapshotChange={(snapshot) => { setAccountSnapshot(snapshot); setUser(snapshot.user); setPlan(normalizePlan(snapshot.user.active_plan)) }} onOpenCheckout={async (url) => { if (isTauri()) await openUrl(url); else window.location.assign(url) }} />}
@@ -212,6 +212,15 @@ function Finance({ t, plan, redirectToPlans, onAddExpense, transactions, categor
     {plan==='free' && <button onClick={redirectToPlans} className="tactile flex w-full items-center justify-between rounded-2xl border border-primary/15 bg-primary/10 p-4 text-left sm:p-5"><span className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-white text-primary shadow-sm"><Zap size={18}/></span><span><span className="block text-sm font-semibold">{t.unlockInsights}</span><span className="mt-1 block text-xs text-slate-500">{t.unlockSub}</span></span></span><span className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-primary">{t.fromPrice}<ArrowRight size={13} className="ml-1 inline"/></span></button>}
   </div>
 }
+function nextReceiptBillingDate(date: string, cycle: 'weekly' | 'monthly' | 'quarterly' | 'annual') {
+  const [year, month, day] = date.split('-').map(Number)
+  if (cycle === 'weekly') return new Date(Date.UTC(year, month - 1, day + 7)).toISOString().slice(0, 10)
+  const monthOffset = cycle === 'monthly' ? 1 : cycle === 'quarterly' ? 3 : 12
+  const targetMonth = new Date(Date.UTC(year, month - 1 + monthOffset, 1))
+  const lastDay = new Date(Date.UTC(targetMonth.getUTCFullYear(), targetMonth.getUTCMonth() + 1, 0)).getUTCDate()
+  return new Date(Date.UTC(targetMonth.getUTCFullYear(), targetMonth.getUTCMonth(), Math.min(day, lastDay))).toISOString().slice(0, 10)
+}
+
 async function renderPdfFirstPage(file: File): Promise<File> {
   const pdfjs = await import('pdfjs-dist')
   pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString()
@@ -238,9 +247,10 @@ async function renderPdfFirstPage(file: File): Promise<File> {
   }
 }
 
-function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, redirectToPlans, onSaved }: { t: typeof en; inputRef: React.RefObject<HTMLInputElement | null>; plan: Plan; token: string; locale: Locale; currency: Currency; rates: CurrencyRates; redirectToPlans: () => Promise<void>; onSaved: () => void }) {
+function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, redirectToPlans, onSaved }: { t: typeof en; inputRef: React.RefObject<HTMLInputElement | null>; plan: Plan; token: string; locale: Locale; currency: Currency; rates: CurrencyRates; redirectToPlans: () => Promise<void>; onSaved: (destination: 'finance' | 'subscriptions') => void }) {
   const [selectedFile, setSelectedFile] = useState('')
   const [receipt, setReceipt] = useState<ScannedReceipt | null>(null)
+  const [recordType, setRecordType] = useState<'subscription' | 'transaction'>('transaction')
   const [busy, setBusy] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [message, setMessage] = useState('')
@@ -251,6 +261,11 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, red
     category: t.receiptCategory, currency: t.receiptCurrency, date: t.receiptDate,
     save: t.receiptSave, scanning: t.receiptScanning, saving: t.receiptSaving,
     fileError: t.receiptFileError,
+    type: locale === 'es' ? 'Tipo de registro' : 'Record type',
+    transaction: locale === 'es' ? 'Transacción' : 'Transaction',
+    subscription: locale === 'es' ? 'Suscripción' : 'Subscription',
+    cycle: t.financeCycle, nextRenewal: t.financeNextRenewal,
+    weekly: t.financeWeekly, monthly: t.financeMonthly, quarterly: t.financeQuarterly, annual: t.financeAnnual,
   }
   const scanFile = useCallback(async (file?: File) => {
     setMessage('')
@@ -275,6 +290,7 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, red
       })
       const scannedReceipt = await financeApi.scanReceipt(token, image)
       setReceipt(scannedReceipt)
+      setRecordType(scannedReceipt.recordType === 'subscription' ? 'subscription' : 'transaction')
     } catch (cause) {
       if (cause instanceof FinanceApiError && cause.upgradeRequired) {
         setShowUpgradeNotice(true)
@@ -296,22 +312,40 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, red
   async function saveExpense(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    const merchant = String(form.get('merchant') || '').trim()
+    const category = String(form.get('category') || '').trim()
+    const amount = amountInUsd(Number(form.get('amount')), currency, rates)
     setBusy(true)
     setMessage('')
     try {
-      await financeApi.createExpense(token, {
-        merchant: String(form.get('merchant') || '').trim(),
-        category: String(form.get('category') || '').trim(),
-        amount: amountInUsd(Number(form.get('amount')), currency, rates),
-        currency: 'USD',
-        occurredAt: toApiDate(String(form.get('date') || '')),
-      })
-      await mutate(['finance-expenses', token])
-      onSaved()
+      if (recordType === 'subscription') {
+        const billingCycle = String(form.get('billingCycle') || '')
+        if (!['weekly', 'monthly', 'quarterly', 'annual'].includes(billingCycle)) throw new Error(locale === 'es' ? 'Selecciona el ciclo de facturación.' : 'Choose a billing cycle.')
+        await financeApi.createSubscription(token, {
+          name: merchant,
+          category,
+          amount,
+          currency: 'USD',
+          billingCycle: billingCycle as 'weekly' | 'monthly' | 'quarterly' | 'annual',
+          nextBillingAt: toApiDate(String(form.get('nextBillingAt') || '')),
+        })
+        await mutate(['finance-subscriptions', token])
+        onSaved('subscriptions')
+      } else {
+        await financeApi.createExpense(token, {
+          merchant,
+          category,
+          amount,
+          currency: 'USD',
+          occurredAt: toApiDate(String(form.get('date') || '')),
+        })
+        await mutate(['finance-expenses', token])
+        onSaved('finance')
+      }
     } catch (cause) {
       if (cause instanceof FinanceApiError && cause.upgradeRequired) {
         setShowUpgradeNotice(true)
-        setMessage(t.planExpenseLimitReached)
+        setMessage(recordType === 'subscription' ? (locale === 'es' ? 'El límite de suscripciones del plan se alcanzó.' : 'Your plan subscription limit has been reached.') : t.planExpenseLimitReached)
       } else setMessage(cause instanceof Error ? cause.message : t.financeLoadError)
     } finally { setBusy(false) }
   }
@@ -338,7 +372,7 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, red
       {selectedFile && <p aria-live="polite" className="mt-4 text-xs font-medium text-slate-500">{selectedFile}</p>}
     </div>
     {showUpgradeNotice ? <div className="mt-4"><PlanLimitNotice message={message || t.planAiScanRequired} buttonLabel={t.explorePlans} onUpgrade={() => void redirectToPlans()}/></div> : message && <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{message}</p>}
-    {receipt && <form onSubmit={saveExpense} className="mt-5 grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2"><p className="text-sm font-semibold sm:col-span-2">{t.receiptReview}</p><p className="-mt-2 text-xs leading-5 text-slate-500 sm:col-span-2">{locale === 'es' ? 'Detectado en la boleta: ' : 'Detected on receipt: '}{new Intl.NumberFormat(locale === 'es' ? 'es-CL' : 'en-US', { style: 'currency', currency: receipt.detectedCurrency, maximumFractionDigits: 2 }).format(receipt.originalAmount)} · {receipt.detectedCurrency}</p><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.merchant}<input name="merchant" required maxLength={120} defaultValue={receipt.merchant} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<input name="category" required maxLength={60} defaultValue={receipt.category} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount} ({currency})<input name="amount" type="number" required min="0.01" max="1000000000" step="0.01" defaultValue={Number((receipt.amount * rates.rates[currency]).toFixed(2))} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><div className="flex flex-col gap-1.5 text-sm font-medium"><span>{labels.currency}</span><p className="flex h-11 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm">{currency} <span className="ml-2 text-xs font-normal text-slate-500">{locale === 'es' ? 'Moneda de visualización' : 'Display currency'}</span></p></div><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.date}<input name="date" type="date" required defaultValue={receipt.date} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><button disabled={busy} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2">{busy ? labels.saving : labels.save}</button></form>}
+    {receipt && <form onSubmit={saveExpense} className="mt-5 grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2"><p className="text-sm font-semibold sm:col-span-2">{t.receiptReview}</p><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.type}<select value={recordType} onChange={(event) => setRecordType(event.target.value as 'subscription' | 'transaction')} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="transaction">{labels.transaction}</option><option value="subscription">{labels.subscription}</option></select></label><p className="-mt-2 text-xs leading-5 text-slate-500 sm:col-span-2">{locale === 'es' ? 'Detectado en la boleta: ' : 'Detected on receipt: '}{new Intl.NumberFormat(locale === 'es' ? 'es-CL' : 'en-US', { style: 'currency', currency: receipt.detectedCurrency, maximumFractionDigits: 2 }).format(receipt.originalAmount)} · {receipt.detectedCurrency}</p><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.merchant}<input name="merchant" required maxLength={120} defaultValue={receipt.merchant} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<input name="category" required maxLength={60} defaultValue={receipt.category} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount} ({currency})<input name="amount" type="number" required min="0.01" max="1000000000" step="0.01" defaultValue={Number((receipt.amount * rates.rates[currency]).toFixed(2))} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><div className="flex flex-col gap-1.5 text-sm font-medium"><span>{labels.currency}</span><p className="flex h-11 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm">{currency} <span className="ml-2 text-xs font-normal text-slate-500">{locale === 'es' ? 'Moneda de visualización' : 'Display currency'}</span></p></div>{recordType === 'subscription' && <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.cycle}<select name="billingCycle" required defaultValue={receipt.billingCycle || ''} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="" disabled>{locale === 'es' ? 'Selecciona un ciclo' : 'Select a cycle'}</option><option value="weekly">{labels.weekly}</option><option value="monthly">{labels.monthly}</option><option value="quarterly">{labels.quarterly}</option><option value="annual">{labels.annual}</option></select></label>}<label key={recordType} className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{recordType === 'subscription' ? labels.nextRenewal : labels.date}<input name={recordType === 'subscription' ? 'nextBillingAt' : 'date'} type="date" required defaultValue={recordType === 'subscription' ? receipt.nextBillingAt || (receipt.billingCycle ? nextReceiptBillingDate(receipt.date, receipt.billingCycle) : '') : receipt.date} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><button disabled={busy} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2">{busy ? labels.saving : recordType === 'subscription' ? (locale === 'es' ? 'Guardar suscripción' : 'Save subscription') : labels.save}</button></form>}
     <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-5"><h3 className="text-sm font-semibold">{t.privacy}</h3><p className="mt-1 text-xs leading-5 text-slate-500">{t.scannerPrivacy}</p></div></section>
 }
 function SubscriptionsView({ t }: any) { return <div className="mx-auto max-w-4xl"><p className="mb-2 text-sm font-medium text-primary">{t.financeLabel}</p><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.subscriptions}</h1><p className="mt-2 text-sm text-slate-500">{t.subscriptionsSub}</p><section className="mt-7 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><div><h2 className="font-semibold">{t.recurringBills}</h2><p className="mt-1 text-xs text-slate-500">{t.nextRenewals}</p></div><span className="rounded-full bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">$312.40 / {t.month}</span></div><div className="mt-4 divide-y divide-slate-100">{bills.map((bill) => <div key={bill.name} className="flex items-center gap-3 py-4"><div className={`merchant-icon ${bill.color}`}>{bill.icon}</div><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{bill.name}</p><p className="mt-1 text-xs text-slate-400">{bill.detail}</p></div><div className="text-right"><p className="text-sm font-semibold">${bill.amount.toFixed(2)}</p><p className="mt-1 text-xs text-slate-400">{bill.days} {t.days}</p></div><button aria-label={`${t.manage} ${bill.name}`} className="ml-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">{t.manage}</button></div>)}</div></section></div> }

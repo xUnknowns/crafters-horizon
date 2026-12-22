@@ -1,13 +1,17 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import useSWR from 'swr'
+import { useEffect, useRef, useState } from 'react'
+import useSWR, { useSWRConfig } from 'swr'
 import Image from 'next/image'
+import { isTauri } from '@tauri-apps/api/core'
+import { openUrl } from '@tauri-apps/plugin-opener'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Bell, CircleHelp, CreditCard, FileUp, Filter, Globe2, Grid2X2, LayoutDashboard, LockKeyhole, Menu, MoreHorizontal, Plus, ReceiptText, Repeat2, Search, Settings, ShieldCheck, Sparkles, Wallet, Wifi, Zap, ChartNoAxesCombined } from 'lucide-react'
 import { CustomDropdown } from '../components/custom-dropdown'
 import { AuthScreen } from '../components/auth-screen'
 import { SettingsPanel } from '../components/settings-panel'
+import { FinanceWorkspace } from '../components/finance-workspace'
+import { FinanceApiError, financeApi } from '../lib/finance-client'
 import { authApi, SESSION_KEY, USER_KEY, type UserProfile } from '../lib/auth-client'
 import en from '../src/locales/en.json'
 import es from '../src/locales/es.json'
@@ -16,17 +20,16 @@ type Locale = 'en' | 'es'
 type Plan = 'free' | 'finance_weekly' | 'finance_monthly' | 'finance_quarterly' | 'finance_annual'
 type Transaction = { merchant: string; category: string; date: string; amount: number; icon: string; color: string }
 const translations = { en, es }
-const OFFICIAL_PLANS_URL = 'https://craftershorizon.pages.dev/products'
-const requiredPlans = ['finance_weekly', 'finance_monthly', 'finance_quarterly', 'finance_annual'] as const
-function normalizePlan(value: string | null | undefined): Plan {
-  return value === 'free' || requiredPlans.some((plan) => plan === value) ? value as Plan : 'free'
-}
-const initialTransactions: Transaction[] = []
 const bills = [
   { name: 'Notion Plus', detail: 'Productivity · Monthly', amount: 10, days: 2, icon: 'N', color: 'slate' },
   { name: 'Netflix Premium', detail: 'Entertainment · Monthly', amount: 22.99, days: 5, icon: 'N', color: 'coral' },
   { name: 'iCloud+', detail: 'Cloud storage · Monthly', amount: 2.99, days: 9, icon: 'i', color: 'blue' },
 ]
+const OFFICIAL_PLANS_URL = 'https://craftershorizon.pages.dev/products'
+const requiredPlans = ['finance_weekly', 'finance_monthly', 'finance_quarterly', 'finance_annual'] as const
+function normalizePlan(value: string | null | undefined): Plan {
+  return value === 'free' || requiredPlans.some((plan) => plan === value) ? value as Plan : 'free'
+}
 
 export default function Page() {
   const [locale, setLocale] = useState<Locale>('en')
@@ -36,13 +39,9 @@ export default function Page() {
   const [authResolved, setAuthResolved] = useState(false)
   const [sessionToken, setSessionToken] = useState('')
   const [showSplash, setShowSplash] = useState(true)
-  const [transactions, setTransactions] = useState(initialTransactions)
-  const [category, setCategory] = useState('All activity')
-  const [period, setPeriod] = useState('This month')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const t = translations[locale]
-  const filtered = useMemo(() => category === 'All activity' ? transactions : transactions.filter((item) => item.category === category), [category, transactions])
 
   useEffect(() => { const timer = window.setTimeout(() => setShowSplash(false), 1800); return () => window.clearTimeout(timer) }, [])
   useEffect(() => {
@@ -83,9 +82,19 @@ export default function Page() {
   }
   if (!showSplash && (!authResolved || !user)) return authResolved ? <AuthScreen locale={locale} onAuthenticated={acceptAuthentication} /> : <main className="grid min-h-screen place-items-center bg-white"><Image src="/crafters-horizon-color.svg" alt="Crafters Horizon" width={72} height={72} className="size-18 animate-pulse object-contain"/></main>
   const navigate = (next: typeof screen) => { setScreen(next); setSidebarOpen(false) }
-  const redirectToPlans = () => { window.location.assign(OFFICIAL_PLANS_URL) }
-  const chooseFinance = () => { if (plan === 'free') { redirectToPlans(); return }; navigate('finance') }
-  const openReceiptScanner = () => { if (!requiredPlans.includes(plan as (typeof requiredPlans)[number])) { redirectToPlans(); return }; navigate('receipt') }
+  const redirectToPlans = async () => {
+    try {
+      if (isTauri()) {
+        await openUrl(OFFICIAL_PLANS_URL)
+        return
+      }
+      window.open(OFFICIAL_PLANS_URL, '_blank', 'noopener,noreferrer')
+    } catch {
+      // Keep the current workspace open if the system browser cannot be launched.
+    }
+  }
+  const chooseFinance = () => navigate('finance')
+  const openReceiptScanner = () => { if (plan === 'free') { void redirectToPlans(); return }; navigate('receipt') }
   const financeWorkspace = screen === 'finance' || screen === 'receipt' || screen === 'subscriptions' || screen === 'budgets'
 
   return <main className="min-h-screen bg-background text-foreground">
@@ -123,11 +132,11 @@ export default function Page() {
         </header>
         <AnimatePresence mode="wait"><motion.div key={screen} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: .2 }} className="mx-auto max-w-[1440px] px-4 py-7 sm:px-7 sm:py-9 lg:px-10">
           {screen === 'dashboard' && <Dashboard t={t} plan={plan} firstName={user?.first_name || ''} lastName={user?.last_name || ''} username={user?.username || ''} onFinance={chooseFinance} onScanner={openReceiptScanner} onPlans={() => navigate('plans')} />}
-          {screen === 'finance' && <Finance t={t} plan={plan} redirectToPlans={redirectToPlans} onAddExpense={openReceiptScanner} transactions={filtered} category={category} setCategory={setCategory} period={period} setPeriod={setPeriod} inputRef={inputRef} />}
-          {screen === 'receipt' && <ReceiptScanner t={t} inputRef={inputRef} plan={plan} redirectToPlans={redirectToPlans} />}
-          {screen === 'subscriptions' && <SubscriptionsView t={t} />}
-          {screen === 'budgets' && <BudgetsView t={t} />}
-          {screen === 'plans' && <Plans t={t} plan={plan} />}
+          {screen === 'finance' && <FinanceWorkspace screen="finance" plan={plan} token={sessionToken} locale={locale} t={t} onUpgrade={() => void redirectToPlans()} />}
+          {screen === 'receipt' && <ReceiptScanner t={t} inputRef={inputRef} plan={plan} token={sessionToken} locale={locale} redirectToPlans={redirectToPlans} onSaved={() => navigate('finance')} />}
+          {screen === 'subscriptions' && <FinanceWorkspace screen="subscriptions" plan={plan} token={sessionToken} locale={locale} t={t} onUpgrade={() => void redirectToPlans()} />}
+          {screen === 'budgets' && <FinanceWorkspace screen="budgets" plan={plan} token={sessionToken} locale={locale} t={t} onUpgrade={() => void redirectToPlans()} />}
+          {screen === 'plans' && <Plans t={t} plan={plan} onExplorePlans={() => void redirectToPlans()} />}
           {screen === 'settings' && user && <SettingsPanel locale={locale} onLocaleChange={setLocale} user={user} token={sessionToken} onLogout={logout} />}
         </motion.div></AnimatePresence>
       </section>
@@ -154,15 +163,70 @@ function Finance({ t, plan, redirectToPlans, onAddExpense, transactions, categor
     {plan==='free' && <button onClick={redirectToPlans} className="tactile flex w-full items-center justify-between rounded-2xl border border-primary/15 bg-primary/10 p-4 text-left sm:p-5"><span className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-white text-primary shadow-sm"><Zap size={18}/></span><span><span className="block text-sm font-semibold">{t.unlockInsights}</span><span className="mt-1 block text-xs text-slate-500">{t.unlockSub}</span></span></span><span className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-primary">{t.fromPrice}<ArrowRight size={13} className="ml-1 inline"/></span></button>}
   </div>
 }
-function ReceiptScanner({ t, inputRef, plan, redirectToPlans }: any) {
+function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onSaved }: any) {
   const [selectedFile, setSelectedFile] = useState('')
+  const [receipt, setReceipt] = useState<{ merchant: string; amount: number; currency: string; category: string; date: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const { mutate } = useSWRConfig()
+  const labels = locale === 'es'
+    ? { scan: 'Analizar recibo', merchant: 'Comercio', amount: 'Monto', category: 'Categoría', currency: 'Moneda', date: 'Fecha', save: 'Agregar gasto', scanning: 'Analizando imagen…', saving: 'Guardando…', fileError: 'Elige una imagen JPEG, PNG o WebP de hasta 5 MB.' }
+    : { scan: 'Scan receipt', merchant: 'Merchant', amount: 'Amount', category: 'Category', currency: 'Currency', date: 'Date', save: 'Add expense', scanning: 'Analyzing image…', saving: 'Saving…', fileError: 'Choose a JPEG, PNG, or WebP image up to 5 MB.' }
+  async function scanFile(file?: File) {
+    setMessage('')
+    setReceipt(null)
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5_000_000) {
+      setMessage(labels.fileError)
+      return
+    }
+    setSelectedFile(file.name)
+    setBusy(true)
+    try {
+      const image = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error(labels.fileError))
+        reader.onerror = () => reject(new Error(labels.fileError))
+        reader.readAsDataURL(file)
+      })
+      setReceipt(await financeApi.scanReceipt(token, image))
+    } catch (cause) {
+      if (cause instanceof FinanceApiError && cause.upgradeRequired && plan === 'free') {
+        await redirectToPlans()
+        return
+      }
+      setMessage(cause instanceof Error ? cause.message : labels.fileError)
+    } finally { setBusy(false) }
+  }
+  async function saveExpense(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    setBusy(true)
+    setMessage('')
+    try {
+      await financeApi.createExpense(token, {
+        merchant: String(form.get('merchant') || '').trim(),
+        category: String(form.get('category') || '').trim(),
+        amount: Number(form.get('amount')),
+        currency: String(form.get('currency') || 'USD') as 'USD' | 'CLP' | 'EUR' | 'MXN',
+        occurredAt: new Date(`${String(form.get('date'))}T12:00:00`).toISOString(),
+      })
+      await mutate(['finance-expenses', token])
+      onSaved()
+    } catch (cause) {
+      if (cause instanceof FinanceApiError && cause.upgradeRequired && plan === 'free') await redirectToPlans()
+      else setMessage(cause instanceof Error ? cause.message : t.loadError)
+    } finally { setBusy(false) }
+  }
   return <section className="mx-auto max-w-3xl"><p className="mb-2 text-sm font-medium text-primary">{t.financeLabel}</p><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.receiptScanner}</h1><p className="mt-2 text-sm leading-6 text-slate-500">{t.scannerIntro}</p></div>{plan === 'free' && <button onClick={redirectToPlans} className="rounded-full bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary">{t.fromPrice}</button>}</div>
-    <div onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault() }} className="mt-7 rounded-3xl border-2 border-dashed border-primary/20 bg-white px-5 py-12 text-center sm:px-10"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-primary/5 text-primary"><ReceiptText size={25}/></div><h2 className="mt-5 text-lg font-semibold">{t.dropReceipt}</h2><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">{t.receiptSub}</p><input ref={inputRef} type="file" accept="image/*" capture="environment" className="sr-only" aria-label={t.uploadReceipt} onChange={(event) => { if (plan === 'free') redirectToPlans(); else setSelectedFile(event.currentTarget.files?.[0]?.name || '') }}/><div className="mt-6 flex flex-wrap justify-center gap-3"><button data-required-plans={JSON.stringify(requiredPlans)} onClick={() => plan === 'free' ? redirectToPlans() : inputRef.current?.click()} className="tactile flex h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white shadow-md shadow-primary/10"><FileUp size={16}/>{t.uploadReceipt}{plan === 'free' && <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px]">{t.fromPrice}</span>}</button>{selectedFile && <p className="w-full text-center text-xs text-slate-500">{selectedFile}</p>}</div>
+    <div onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void scanFile(event.dataTransfer.files[0]) }} className="mt-7 rounded-3xl border-2 border-dashed border-primary/20 bg-white px-5 py-12 text-center sm:px-10"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-primary/5 text-primary"><ReceiptText size={25}/></div><h2 className="mt-5 text-lg font-semibold">{t.dropReceipt}</h2><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">{t.receiptSub}</p><input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="sr-only" aria-label={t.uploadReceipt} onChange={(event) => { void scanFile(event.currentTarget.files?.[0]); event.currentTarget.value = '' }}/><div className="mt-6 flex flex-wrap justify-center gap-3"><button disabled={busy} data-required-plans={JSON.stringify(requiredPlans)} onClick={() => plan === 'free' ? redirectToPlans() : inputRef.current?.click()} className="tactile flex h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white shadow-md shadow-primary/10 disabled:opacity-60"><FileUp size={16}/>{busy ? labels.scanning : labels.scan}</button>{selectedFile && <p className="w-full text-center text-xs text-slate-500">{selectedFile}</p>}</div>
     </div>
+    {message && <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{message}</p>}
+    {receipt && <form onSubmit={saveExpense} className="mt-5 grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2"><p className="text-sm font-semibold sm:col-span-2">{locale === 'es' ? 'Revisa y confirma los datos' : 'Review and confirm the details'}</p><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.merchant}<input name="merchant" required maxLength={120} defaultValue={receipt.merchant} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<input name="category" required maxLength={60} defaultValue={receipt.category} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount}<input name="amount" type="number" required min="0.01" max="1000000000" step="0.01" defaultValue={receipt.amount} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.currency}<select name="currency" defaultValue={receipt.currency} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm">{['USD','CLP','EUR','MXN'].map((currency) => <option key={currency}>{currency}</option>)}</select></label><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.date}<input name="date" type="date" required defaultValue={receipt.date} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><button disabled={busy} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2">{busy ? labels.saving : labels.save}</button></form>}
     <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-5"><h3 className="text-sm font-semibold">{t.privacy}</h3><p className="mt-1 text-xs leading-5 text-slate-500">{t.scannerPrivacy}</p></div></section>
 }
 function SubscriptionsView({ t }: any) { return <div className="mx-auto max-w-4xl"><p className="mb-2 text-sm font-medium text-primary">{t.financeLabel}</p><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.subscriptions}</h1><p className="mt-2 text-sm text-slate-500">{t.subscriptionsSub}</p><section className="mt-7 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><div><h2 className="font-semibold">{t.recurringBills}</h2><p className="mt-1 text-xs text-slate-500">{t.nextRenewals}</p></div><span className="rounded-full bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">$312.40 / {t.month}</span></div><div className="mt-4 divide-y divide-slate-100">{bills.map((bill) => <div key={bill.name} className="flex items-center gap-3 py-4"><div className={`merchant-icon ${bill.color}`}>{bill.icon}</div><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{bill.name}</p><p className="mt-1 text-xs text-slate-400">{bill.detail}</p></div><div className="text-right"><p className="text-sm font-semibold">${bill.amount.toFixed(2)}</p><p className="mt-1 text-xs text-slate-400">{bill.days} {t.days}</p></div><button aria-label={`${t.manage} ${bill.name}`} className="ml-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">{t.manage}</button></div>)}</div></section></div> }
 function BudgetsView({ t }: any) { return <div className="mx-auto max-w-4xl"><p className="mb-2 text-sm font-medium text-primary">{t.financeLabel}</p><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.budgetsAnalytics}</h1><p className="mt-2 text-sm text-slate-500">{t.budgetsSub}</p><section className="mt-7 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><div><h2 className="font-semibold">{t.monthlyBudgets}</h2><p className="mt-1 text-xs text-slate-500">{t.budgetProjection}</p></div><button className="rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-white">{t.createBudget}</button></div><div className="mt-6 space-y-6">{[[t.software, '$940', '$1,200', 78],[t.groceries, '$720', '$900', 80],[t.housing, '$520', '$700', 74],[t.other, '$300', '$500', 60]].map(([name, spent, limit, percent]: any) => <div key={name}><div className="flex items-center justify-between gap-3 text-sm"><span className="font-medium">{name}</span><span className="text-slate-500">{spent} <span className="text-slate-300">/</span> {limit}</span></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${percent >= 80 ? 'bg-primary' : 'bg-[#00D9FF]'}`} style={{width:`${percent}%`}}/></div></div>)}</div><div className="mt-7 flex items-start gap-3 rounded-xl bg-primary/5 p-4"><Sparkles size={17} className="mt-0.5 shrink-0 text-primary"/><div><p className="text-sm font-semibold">{t.projectionInsight}</p><p className="mt-1 text-xs leading-5 text-slate-600">{t.projectionCopy}</p></div></div></section></div> }
 function Kpi({ title, value, note, icon, color }: any) { return <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><p className="text-xs font-medium text-slate-500">{title}</p><span className={`grid h-8 w-8 place-items-center rounded-lg ${color==='blue'?'bg-primary/5 text-primary':color==='amber'?'bg-amber-50 text-amber-600':'bg-emerald-50 text-emerald-600'}`}>{icon}</span></div><p className="mt-4 text-2xl font-semibold tracking-[-.04em]">{value}</p><p className="mt-2 flex items-center gap-1 text-[11px] font-medium text-emerald-700">{note}</p></div> }
-function Plans({ t, plan }: any) { return <div className="mx-auto max-w-4xl"><p className="mb-2 text-sm font-medium text-primary">{t.account}</p><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.plansBilling}</h1><p className="mt-2 text-sm text-slate-500">{t.plansSub}</p><div className="mt-7 grid gap-4 md:grid-cols-2"><div className="rounded-2xl border border-primary/20 bg-white p-6 shadow-sm"><span className="rounded-full bg-primary/5 px-2.5 py-1 text-[10px] font-semibold text-primary">{t.currentPlan}</span><h2 className="mt-4 text-xl font-semibold">{plan==='free'?'Free':'Finance Monthly'}</h2><p className="mt-1 text-sm text-slate-500">{t.accessFinances}</p><div className="my-5 border-t border-slate-100"/><p className="text-2xl font-semibold">{plan==='free'?'$0':'$7.99'}<span className="text-sm font-normal text-slate-400"> / {plan==='free'?t.month:t.month}</span></p><p className="mt-2 text-xs text-slate-400">{t.renews} · Jul 18, 2025</p></div><div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6"><div><div className="grid h-10 w-10 place-items-center rounded-xl bg-primary/5 text-primary"><Sparkles size={18}/></div><h2 className="mt-4 text-lg font-semibold">{t.moreHorizon}</h2><p className="mt-1 text-sm leading-6 text-slate-500">{t.moreHorizonSub}</p></div><a href={OFFICIAL_PLANS_URL} target="_blank" rel="noopener noreferrer" className="tactile mt-6 flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white shadow-md shadow-primary/10">{t.explorePlans}<ArrowRight size={15}/></a></div></div><div className="mt-5 rounded-2xl border border-slate-200 bg-white p-6"><h2 className="font-semibold">{t.billingHistory}</h2><p className="mt-1 text-sm text-slate-500">{t.noBilling}</p></div></div> }
+function Plans({ t, plan, onExplorePlans }: any) { return <div className="mx-auto max-w-4xl"><p className="mb-2 text-sm font-medium text-primary">{t.account}</p><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.plansBilling}</h1><p className="mt-2 text-sm text-slate-500">{t.plansSub}</p><div className="mt-7 grid gap-4 md:grid-cols-2"><div className="rounded-2xl border border-primary/20 bg-white p-6 shadow-sm"><span className="rounded-full bg-primary/5 px-2.5 py-1 text-[10px] font-semibold text-primary">{t.currentPlan}</span><h2 className="mt-4 text-xl font-semibold">{plan==='free'?'Free':'Finance Monthly'}</h2><p className="mt-1 text-sm text-slate-500">{t.accessFinances}</p><div className="my-5 border-t border-slate-100"/><p className="text-2xl font-semibold">{plan==='free'?'$0':'$7.99'}<span className="text-sm font-normal text-slate-400"> / {t.month}</span></p><p className="mt-2 text-xs text-slate-400">{t.renews} · Jul 18, 2025</p></div><div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6"><div><div className="grid h-10 w-10 place-items-center rounded-xl bg-primary/5 text-primary"><Sparkles size={18}/></div><h2 className="mt-4 text-lg font-semibold">{t.moreHorizon}</h2><p className="mt-1 text-sm leading-6 text-slate-500">{t.moreHorizonSub}</p></div><button onClick={onExplorePlans} className="tactile mt-6 flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white shadow-md shadow-primary/10">{t.explorePlans}<ArrowRight size={15}/></button></div></div><div className="mt-5 rounded-2xl border border-slate-200 bg-white p-6"><h2 className="font-semibold">{t.billingHistory}</h2><p className="mt-1 text-sm text-slate-500">{t.noBilling}</p></div></div> }
 

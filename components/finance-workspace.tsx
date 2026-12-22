@@ -4,6 +4,7 @@ import { FormEvent, useMemo, useState } from 'react'
 import useSWR from 'swr'
 import { ArrowDownLeft, ArrowUpRight, CalendarClock, CircleAlert, CreditCard, LoaderCircle, Plus, ReceiptText, Trash2, Wallet } from 'lucide-react'
 import { FinanceApiError, financeApi, type Budget, type Expense, type Subscription } from '../lib/finance-client'
+import { CustomDropdown } from './custom-dropdown'
 import en from '../src/locales/en.json'
 
 type FinanceScreen = 'finance' | 'subscriptions' | 'budgets'
@@ -16,40 +17,31 @@ type Props = {
   onUpgrade: () => void
 }
 
-const categories = ['Software', 'Groceries', 'Dining', 'Housing', 'Utilities', 'Other']
+const categoryKeys = [
+  { value: 'Software', key: 'software' }, { value: 'Groceries', key: 'groceries' },
+  { value: 'Dining', key: 'dining' }, { value: 'Housing', key: 'housing' },
+  { value: 'Utilities', key: 'utilities' }, { value: 'Other', key: 'other' },
+] as const
 const text = {
-  en: {
-    monthlySpend: 'Spent this month', remaining: 'Remaining budget', projection: 'Projected month-end',
-    monthlyBalanceNote: 'Available from set budgets', noBudgets: 'Create budgets to see your available balance.',
-    addExpense: 'Add transaction', merchant: 'Merchant', category: 'Category', amount: 'Amount', date: 'Date',
-    save: 'Save', cancel: 'Cancel', recent: 'Transactions', emptyExpenses: 'No transactions yet. Add one to get started.',
-    delete: 'Delete', loading: 'Loading your finance data…', loadError: 'Could not load this finance data.',
-    newSubscription: 'Add subscription', name: 'Name', cycle: 'Billing cycle', nextRenewal: 'Next renewal',
-    weekly: 'Weekly', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual',
-    emptySubscriptions: 'No subscriptions yet. Add your recurring bills to track renewal dates.',
-    freeLimit: 'Free plan includes two subscriptions. Explore plans to add more.',
-    daysLeft: 'days left', dueToday: 'Due today', renewalAlert: 'Renewal coming up',
-    newBudget: 'Set monthly budget', monthlyLimit: 'Monthly limit',
-    emptyBudgets: 'No budgets yet. Set a monthly limit to see your projections.',
-    projectedSpend: 'Projected spend', onTrack: 'Under budget at the current pace', overBudget: 'Projected to exceed this limit',
-    currency: 'Currency', limitReached: 'Monthly free-plan limit reached. Explore plans to keep adding transactions.',
-  },
-  es: {
-    monthlySpend: 'Gastado este mes', remaining: 'Presupuesto disponible', projection: 'Proyección al cierre',
-    monthlyBalanceNote: 'Disponible según tus presupuestos', noBudgets: 'Crea presupuestos para ver tu saldo disponible.',
-    addExpense: 'Agregar transacción', merchant: 'Comercio', category: 'Categoría', amount: 'Monto', date: 'Fecha',
-    save: 'Guardar', cancel: 'Cancelar', recent: 'Transacciones', emptyExpenses: 'Aún no hay transacciones. Agrega una para comenzar.',
-    delete: 'Eliminar', loading: 'Cargando tus finanzas…', loadError: 'No se pudieron cargar estos datos financieros.',
-    newSubscription: 'Agregar suscripción', name: 'Nombre', cycle: 'Ciclo de cobro', nextRenewal: 'Próxima renovación',
-    weekly: 'Semanal', monthly: 'Mensual', quarterly: 'Trimestral', annual: 'Anual',
-    emptySubscriptions: 'Aún no hay suscripciones. Agrega tus cobros recurrentes para seguir sus renovaciones.',
-    freeLimit: 'El plan gratis incluye dos suscripciones. Explora los planes para agregar más.',
-    daysLeft: 'días restantes', dueToday: 'Vence hoy', renewalAlert: 'Renovación próxima',
-    newBudget: 'Definir presupuesto mensual', monthlyLimit: 'Límite mensual',
-    emptyBudgets: 'Aún no hay presupuestos. Define un límite mensual para ver proyecciones.',
-    projectedSpend: 'Gasto proyectado', onTrack: 'Dentro del presupuesto al ritmo actual', overBudget: 'Se proyecta superar este límite',
-    currency: 'Moneda', limitReached: 'Llegaste al límite mensual del plan gratis. Explora los planes para continuar.',
-  },
+  en: (t: typeof en) => ({
+    monthlySpend: t.financeMonthlySpend, remaining: t.financeRemaining, projection: t.financeProjection,
+    monthlyBalanceNote: t.financeMonthlyBalanceNote, noBudgets: t.financeNoBudgets,
+    addExpense: t.financeAddExpense, merchant: t.financeMerchant, category: t.financeCategory,
+    amount: t.financeAmount, date: t.financeDate, save: t.financeSave, cancel: t.financeCancel,
+    recent: t.financeRecent, emptyExpenses: t.financeEmptyExpenses, delete: t.financeDelete,
+    loading: t.financeLoading, loadError: t.financeLoadError, newSubscription: t.financeNewSubscription,
+    name: t.financeName, cycle: t.financeCycle, nextRenewal: t.financeNextRenewal,
+    weekly: t.financeWeekly, monthly: t.financeMonthly, quarterly: t.financeQuarterly, annual: t.financeAnnual,
+    emptySubscriptions: t.financeEmptySubscriptions, freeLimit: t.financeFreeLimit,
+    daysLeft: t.financeDaysLeft, dueToday: t.financeDueToday, renewalAlert: t.financeRenewalAlert,
+    newBudget: t.financeNewBudget, monthlyLimit: t.financeMonthlyLimit, emptyBudgets: t.financeEmptyBudgets,
+    projectedSpend: t.financeProjectedSpend, onTrack: t.financeOnTrack, overBudget: t.financeOverBudget,
+    currency: t.financeCurrency, limitReached: t.financeLimitReached, schemaNote: t.financeSchemaNotice,
+  }),
+}
+type FinanceLabels = ReturnType<typeof text.en>
+function categoryOptions(t: typeof en) {
+  return categoryKeys.map(({ value, key }) => ({ value, label: t[key] }))
 }
 
 function money(amount: number, currency = 'USD', locale: 'en' | 'es' = 'en') {
@@ -73,7 +65,7 @@ function SectionHeading({ eyebrow, title, description }: { eyebrow: string; titl
 }
 
 export function FinanceWorkspace({ screen, plan, token, locale, t, onUpgrade }: Props) {
-  const labels = text[locale]
+  const labels = text.en(t)
   const expensesQuery = useSWR(token ? ['finance-expenses', token] : null, ([, session]) => financeApi.expenses(session), { revalidateOnFocus: true, shouldRetryOnError: false })
   const subscriptionsQuery = useSWR(token ? ['finance-subscriptions', token] : null, ([, session]) => financeApi.subscriptions(session), { revalidateOnFocus: true, shouldRetryOnError: false })
   const budgetsQuery = useSWR(token ? ['finance-budgets', token] : null, ([, session]) => financeApi.budgets(session), { revalidateOnFocus: true, shouldRetryOnError: false })
@@ -143,7 +135,7 @@ export function FinanceWorkspace({ screen, plan, token, locale, t, onUpgrade }: 
 
 function Overview({ t, labels, locale, plan, expenses, subscriptions, budgets, loading, error,   onCreateExpense, onDeleteExpense, onUpgrade }: {
   t: typeof en
-  labels: typeof text.en
+  labels: FinanceLabels
   locale: 'en' | 'es'
   plan: string
   expenses: Expense[]
@@ -159,6 +151,8 @@ function Overview({ t, labels, locale, plan, expenses, subscriptions, budgets, l
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [category, setCategory] = useState('All activity')
+  const [expenseCategory, setExpenseCategory] = useState('Software')
+  const categoriesForMenu = categoryOptions(t)
   const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
   const monthEnd = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1)
   const currentExpenses = expenses.filter((item) => {
@@ -195,6 +189,7 @@ function Overview({ t, labels, locale, plan, expenses, subscriptions, budgets, l
         occurredAt: isoDate(String(form.get('date') || new Date().toISOString().slice(0, 10))),
       })
       formElement.reset()
+      setExpenseCategory('Software')
       setShowForm(false)
     } catch (cause) {
       if (cause instanceof FinanceApiError && cause.upgradeRequired && plan === 'free') {
@@ -210,11 +205,11 @@ function Overview({ t, labels, locale, plan, expenses, subscriptions, budgets, l
       <button onClick={() => setShowForm((value) => !value)} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-sm"><Plus size={15}/>{labels.addExpense}</button>
     </div>
     {loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={16} className="animate-spin"/>{labels.loading}</p>}
-    {error && <ErrorNote message={error instanceof FinanceApiError && error.status === 500 ? `${labels.loadError} Apply the Cloudflare budget schema migration if this message persists.` : error.message || labels.loadError}/>}
+    {error && <ErrorNote message={error instanceof FinanceApiError && error.status === 500 ? `${labels.loadError} ${labels.schemaNote}` : error.message || labels.loadError}/>}
     {message && <ErrorNote message={message}/>}
     {showForm && <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-2">
       <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.merchant}<input name="merchant" required maxLength={120} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label>
-      <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<select name="category" className="h-11 rounded-xl border border-border bg-background px-3 text-sm">{categories.map((item) => <option key={item}>{item}</option>)}</select></label>
+      <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<CustomDropdown name="category" ariaLabel={labels.category} value={expenseCategory} onChange={setExpenseCategory} options={categoriesForMenu} className="w-full" triggerClassName="h-11" /></label>
       <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount} (USD)<input name="amount" type="number" required min="0.01" max="1000000000" step="0.01" className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label>
       <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.date}<input name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label>
       <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className="tactile flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{busy && <LoaderCircle size={15} className="animate-spin"/>}{labels.save}</button><button type="button" onClick={() => setShowForm(false)} className="h-10 rounded-xl border border-border px-4 text-sm font-medium">{labels.cancel}</button></div>
@@ -226,7 +221,7 @@ function Overview({ t, labels, locale, plan, expenses, subscriptions, budgets, l
     </div>
     <div className="grid gap-5 xl:grid-cols-[1.5fr_1fr]">
       <section className="overflow-hidden rounded-2xl border border-border bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-6"><div><h2 className="font-semibold tracking-tight">{labels.recent}</h2><p className="mt-1 text-xs text-muted-foreground">{t.last30Days}</p></div><label className="sr-only" htmlFor="finance-category">{labels.category}</label><select id="finance-category" value={category} onChange={(event) => setCategory(event.target.value)} className="h-9 rounded-lg border border-border bg-background px-2 text-xs">{['All activity', ...categories].map((value) => <option key={value} value={value}>{value === 'All activity' ? 'All activity' : value}</option>)}</select></div>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-6"><div><h2 className="font-semibold tracking-tight">{labels.recent}</h2><p className="mt-1 text-xs text-muted-foreground">{t.last30Days}</p></div><CustomDropdown ariaLabel={labels.category} value={category} onChange={setCategory} options={[{ value: 'All activity', label: t.allActivity }, ...categoriesForMenu]} triggerClassName="h-9 px-2 text-xs" /></div>
         {visibleExpenses.length ? <div className="divide-y divide-border">{visibleExpenses.map((item) => <div key={item.id} className="flex items-center gap-3 px-5 py-3.5 sm:px-6"><span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/5 text-xs font-semibold text-primary">{item.merchant.slice(0, 1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{item.merchant}</p><p className="mt-0.5 text-xs text-muted-foreground">{item.category} · {new Date(item.occurred_at).toLocaleDateString(locale === 'es' ? 'es-CL' : 'en-US')}</p></div><div className="text-right"><p className="text-sm font-semibold">{money(item.amount, item.currency, locale)}</p><button onClick={() => void onDeleteExpense(item.id)} aria-label={`${labels.delete} ${item.merchant}`} className="mt-1 text-xs text-muted-foreground hover:text-destructive"><Trash2 size={13}/></button></div></div>)}</div> : <p className="px-5 pb-6 text-sm text-muted-foreground sm:px-6">{labels.emptyExpenses}</p>}
       </section>
       <div className="flex flex-col gap-5">
@@ -238,13 +233,16 @@ function Overview({ t, labels, locale, plan, expenses, subscriptions, budgets, l
 }
 
 function Subscriptions({ t, labels, locale, plan, subscriptions, loading, error, onUpgrade, onCreate, onDelete }: {
-  t: typeof en; labels: typeof text.en; locale: 'en' | 'es'; plan: string; subscriptions: Subscription[]; loading: boolean; error?: Error
+  t: typeof en; labels: FinanceLabels; locale: 'en' | 'es'; plan: string; subscriptions: Subscription[]; loading: boolean; error?: Error
   onUpgrade: () => void
   onCreate: (values: Omit<Subscription, 'id' | 'next_billing_at'> & { nextBillingAt: string }) => Promise<void>
   onDelete: (id: string) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [subscriptionCategory, setSubscriptionCategory] = useState('Software')
+  const [billingCycle, setBillingCycle] = useState<Subscription['billing_cycle']>('monthly')
+  const categoriesForMenu = categoryOptions(t)
   const [message, setMessage] = useState('')
   const monthlyEquivalent = subscriptions.reduce((sum, item) => sum + item.amount * ({ weekly: 52 / 12, monthly: 1, quarterly: 1 / 3, annual: 1 / 12 }[item.billing_cycle]), 0)
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -268,6 +266,8 @@ function Subscriptions({ t, labels, locale, plan, subscriptions, loading, error,
         nextBillingAt: isoDate(String(form.get('nextBillingAt') || new Date().toISOString().slice(0, 10))),
       })
       formElement.reset()
+      setSubscriptionCategory('Software')
+      setBillingCycle('monthly')
       setOpen(false)
     } catch (cause) {
       if (cause instanceof FinanceApiError && cause.upgradeRequired) onUpgrade()
@@ -278,18 +278,20 @@ function Subscriptions({ t, labels, locale, plan, subscriptions, loading, error,
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><SectionHeading eyebrow={t.financeLabel} title={t.subscriptions} description={t.subscriptionsSub}/><button onClick={() => { if (plan === 'free' && subscriptions.length >= 2) { onUpgrade(); setMessage(labels.freeLimit); return }; setOpen((value) => !value) }} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground"><Plus size={15}/>{labels.newSubscription}</button></div>
     {loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={16} className="animate-spin"/>{labels.loading}</p>}
     {error && <ErrorNote message={error.message || labels.loadError}/>}{message && <ErrorNote message={message}/>}
-    {open && <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-2"><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.name}<input name="name" required maxLength={120} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<select name="category" className="h-11 rounded-xl border border-border bg-background px-3 text-sm">{categories.map((item) => <option key={item}>{item}</option>)}</select></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount} (USD)<input name="amount" type="number" min="0.01" max="1000000000" step="0.01" required className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.cycle}<select name="cycle" className="h-11 rounded-xl border border-border bg-background px-3 text-sm">{(['weekly','monthly','quarterly','annual'] as const).map((cycle) => <option key={cycle} value={cycle}>{labels[cycle]}</option>)}</select></label><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.nextRenewal}<input name="nextBillingAt" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><div className="flex gap-2 sm:col-span-2"><button disabled={busy} className="tactile flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{busy && <LoaderCircle size={15} className="animate-spin"/>}{labels.save}</button><button type="button" onClick={() => setOpen(false)} className="h-10 rounded-xl border border-border px-4 text-sm">{labels.cancel}</button></div></form>}
+    {open && <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-2"><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.name}<input name="name" required maxLength={120} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<CustomDropdown name="category" ariaLabel={labels.category} value={subscriptionCategory} onChange={setSubscriptionCategory} options={categoriesForMenu} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount} (USD)<input name="amount" type="number" min="0.01" max="1000000000" step="0.01" required className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.cycle}<CustomDropdown name="cycle" ariaLabel={labels.cycle} value={billingCycle} onChange={setBillingCycle} options={(['weekly', 'monthly', 'quarterly', 'annual'] as const).map((cycle) => ({ value: cycle, label: labels[cycle] }))} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.nextRenewal}<input name="nextBillingAt" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><div className="flex gap-2 sm:col-span-2"><button disabled={busy} className="tactile flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{busy && <LoaderCircle size={15} className="animate-spin"/>}{labels.save}</button><button type="button" onClick={() => setOpen(false)} className="h-10 rounded-xl border border-border px-4 text-sm">{labels.cancel}</button></div></form>}
     <section className="rounded-2xl border border-border bg-card p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{t.recurringBills}</h2><p className="mt-1 text-xs text-muted-foreground">{t.nextRenewals}</p></div><span className="rounded-full bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">{money(monthlyEquivalent, 'USD', locale)} / {t.month}</span></div>{subscriptions.length ? <div className="mt-4 divide-y divide-border">{subscriptions.map((item) => { const remaining = daysUntil(item.next_billing_at); return <div key={item.id} className="flex items-center gap-3 py-4"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/5 text-sm font-semibold text-primary">{item.name.slice(0,1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{item.name}</p><p className="mt-1 text-xs text-muted-foreground">{item.category} · {labels[item.billing_cycle]}</p><p className={`mt-1 text-xs ${remaining <= 7 ? 'font-medium text-amber-700' : 'text-muted-foreground'}`}>{remaining === 0 ? labels.dueToday : `${remaining} ${labels.daysLeft}`}{remaining <= 7 && ` · ${labels.renewalAlert}`}</p></div><div className="text-right"><p className="text-sm font-semibold">{money(item.amount, item.currency, locale)}</p><button onClick={() => void onDelete(item.id)} aria-label={`${labels.delete} ${item.name}`} className="mt-1 text-xs text-muted-foreground hover:text-destructive"><Trash2 size={13}/></button></div></div> })}</div> : <p className="mt-5 text-sm text-muted-foreground">{labels.emptySubscriptions}</p>}</section>
   </div>
 }
 
 function Budgets({ t, labels, locale, expenses, budgets, loading, error, onSave, onDelete }: {
-  t: typeof en; labels: typeof text.en; locale: 'en' | 'es'; expenses: Expense[]; budgets: Budget[]; loading: boolean; error?: Error
+  t: typeof en; labels: FinanceLabels; locale: 'en' | 'es'; expenses: Expense[]; budgets: Budget[]; loading: boolean; error?: Error
   onSave: (values: Pick<Budget, 'category' | 'currency'> & { monthlyLimit: number }) => Promise<void>
   onDelete: (id: string) => Promise<void>
 }) {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [budgetCategory, setBudgetCategory] = useState('Software')
+  const categoriesForMenu = categoryOptions(t)
   const spentFor = (category: string) => expenses.filter((item) => item.category === category && item.currency === 'USD' && new Date(item.occurred_at).getMonth() === new Date().getMonth() && new Date(item.occurred_at).getFullYear() === new Date().getFullYear()).reduce((sum, item) => sum + item.amount, 0)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -300,6 +302,7 @@ function Budgets({ t, labels, locale, expenses, budgets, loading, error, onSave,
     try {
       await onSave({ category: String(form.get('category') || 'Other'), monthlyLimit: Number(form.get('monthlyLimit')), currency: 'USD' })
       formElement.reset()
+      setBudgetCategory('Software')
     } catch (cause) { setMessage(cause instanceof Error ? cause.message : labels.loadError) }
     finally { setBusy(false) }
   }
@@ -307,7 +310,7 @@ function Budgets({ t, labels, locale, expenses, budgets, loading, error, onSave,
     <SectionHeading eyebrow={t.financeLabel} title={t.budgetsAnalytics} description={t.budgetsSub}/>
     {loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={16} className="animate-spin"/>{labels.loading}</p>}
     {error && <ErrorNote message={error.message || labels.loadError}/>}{message && <ErrorNote message={message}/>}
-    <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-[1fr_1fr_auto] sm:items-end"><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<select name="category" className="h-11 rounded-xl border border-border bg-background px-3 text-sm">{categories.map((item) => <option key={item}>{item}</option>)}</select></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.monthlyLimit} (USD)<input name="monthlyLimit" type="number" min="0.01" max="1000000000" step="0.01" required className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><button disabled={busy} className="tactile flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"><Plus size={15}/>{t.createBudget}</button></form>
+    <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-[1fr_1fr_auto] sm:items-end"><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<CustomDropdown name="category" ariaLabel={labels.category} value={budgetCategory} onChange={setBudgetCategory} options={categoriesForMenu} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.monthlyLimit} (USD)<input name="monthlyLimit" type="number" min="0.01" max="1000000000" step="0.01" required className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><button disabled={busy} className="tactile flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"><Plus size={15}/>{t.createBudget}</button></form>
     <section className="rounded-2xl border border-border bg-card p-5 sm:p-6"><div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">{t.monthlyBudgets}</h2><p className="mt-1 text-xs text-muted-foreground">{t.budgetProjection}</p></div><CalendarClock size={18} className="text-primary"/></div>{budgets.length ? <div className="mt-6 flex flex-col gap-6">{budgets.map((budget) => { const spent = spentFor(budget.category); const projected = spent / Math.max(1, new Date().getDate()) * new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate(); const percent = Math.min(100, spent / budget.monthly_limit * 100); return <div key={budget.id}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-sm font-semibold">{budget.category}</p><p className="mt-1 text-xs text-muted-foreground">{labels.projectedSpend}: {money(projected, budget.currency, locale)}</p></div><div className="text-right"><p className="text-sm font-semibold">{money(spent, budget.currency, locale)} <span className="text-muted-foreground">/ {money(budget.monthly_limit, budget.currency, locale)}</span></p><button onClick={() => void onDelete(budget.id)} aria-label={`${labels.delete} ${budget.category}`} className="mt-1 text-xs text-muted-foreground hover:text-destructive"><Trash2 size={13}/></button></div></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${percent}%` }}/></div><p className={`mt-2 text-xs ${projected > budget.monthly_limit ? 'font-medium text-amber-700' : 'text-muted-foreground'}`}>{projected > budget.monthly_limit ? labels.overBudget : labels.onTrack}</p></div> })}</div> : <p className="mt-5 text-sm text-muted-foreground">{labels.emptyBudgets}</p>}</section>
   </div>
 }

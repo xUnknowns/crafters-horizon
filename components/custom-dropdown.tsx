@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Check, ChevronDown } from 'lucide-react'
 
@@ -17,6 +17,7 @@ type CustomDropdownProps<Value extends string> = {
   className?: string
   triggerClassName?: string
   align?: 'start' | 'end'
+  name?: string
 }
 
 export function CustomDropdown<Value extends string>({
@@ -27,8 +28,11 @@ export function CustomDropdown<Value extends string>({
   className = '',
   triggerClassName = '',
   align = 'start',
+  name,
 }: CustomDropdownProps<Value>) {
   const [open, setOpen] = useState(false)
+  const listboxId = useId()
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
   const rootRef = useRef<HTMLDivElement>(null)
   const selectedOption = options.find((option) => option.value === value)
 
@@ -52,32 +56,35 @@ export function CustomDropdown<Value extends string>({
 
   return (
     <div ref={rootRef} className={`relative ${className}`}>
+      {name && <input type="hidden" name={name} value={value} />}
       <button
         type="button"
         aria-label={ariaLabel}
         aria-haspopup="listbox"
+        aria-controls={listboxId}
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
-        className={`flex min-h-10 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200 ${triggerClassName}`}
+        className={`flex min-h-10 items-center justify-between gap-3 rounded-xl border border-border bg-background px-3 text-sm font-medium text-foreground shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${triggerClassName}`}
       >
         <span className="truncate">{selectedOption?.label ?? value}</span>
         <ChevronDown
           aria-hidden="true"
           size={15}
-          className={`shrink-0 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+          className={`shrink-0 text-muted-foreground transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
         />
       </button>
 
       <AnimatePresence>
         {open && (
           <motion.div
+            id={listboxId}
             role="listbox"
             aria-label={ariaLabel}
             initial={{ opacity: 0, scale: 0.96, y: -4 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: -4 }}
             transition={{ duration: 0.16, ease: 'easeOut' }}
-            className={`absolute top-full z-50 mt-2 min-w-full origin-top rounded-2xl border border-slate-200/80 bg-white/95 p-1.5 shadow-lg shadow-slate-900/10 backdrop-blur-xl ${align === 'end' ? 'right-0' : 'left-0'}`}
+            className={`absolute top-full z-50 mt-2 min-w-full origin-top rounded-2xl border border-border bg-background p-1.5 text-foreground shadow-lg shadow-black/10 backdrop-blur-xl ${align === 'end' ? 'right-0' : 'left-0'}`}
           >
             {options.map((option) => {
               const selected = option.value === value
@@ -87,14 +94,22 @@ export function CustomDropdown<Value extends string>({
                   type="button"
                   role="option"
                   aria-selected={selected}
+                  ref={(element) => { optionRefs.current[options.indexOf(option)] = element }}
+                  onKeyDown={(event) => {
+                    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+                    event.preventDefault()
+                    const currentIndex = options.indexOf(option)
+                    const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length
+                    optionRefs.current[nextIndex]?.focus()
+                  }}
                   onClick={() => {
                     onChange(option.value)
                     setOpen(false)
                   }}
-                  className={`flex w-full items-center justify-between gap-5 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${selected ? 'bg-blue-50 text-blue-700' : 'text-slate-700 hover:bg-blue-50/70 hover:text-blue-700'}`}
+                  className={`flex w-full items-center justify-between gap-5 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${selected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted hover:text-foreground'}`}
                 >
                   <span className="whitespace-nowrap">{option.label}</span>
-                  {selected && <Check aria-hidden="true" size={15} className="shrink-0 text-blue-600" />}
+                  {selected && <Check aria-hidden="true" size={15} className="shrink-0 text-primary" />}
                 </button>
               )
             })}

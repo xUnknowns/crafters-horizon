@@ -1,10 +1,17 @@
 // Keep these plan rules authoritative for every finance route.
 const planRules = {
-    free: { name: 'Free Trial', priceLabel: '$0', billingPeriod: 'no charge', finance: true, maxExpenses: 15, maxSubscriptions: 2, allowAiScan: false, allowExport: false },
-    finance_weekly: { name: 'Finance Weekly', priceLabel: '$1.99', billingPeriod: 'week', finance: true, maxExpenses: 500, maxSubscriptions: 50, allowAiScan: true, allowExport: true },
-    finance_monthly: { name: 'Finance Monthly', priceLabel: '$4.99', billingPeriod: 'month', finance: true, maxExpenses: 5000, maxSubscriptions: 250, allowAiScan: true, allowExport: true },
-    finance_quarterly: { name: 'Finance Quarterly', priceLabel: '$12.99', billingPeriod: 'quarter', finance: true, maxExpenses: 15000, maxSubscriptions: 500, allowAiScan: true, allowExport: true },
-    finance_annual: { name: 'Finance Annual', priceLabel: '$39.99', billingPeriod: 'year', finance: true, maxExpenses: 60000, maxSubscriptions: 1000, allowAiScan: true, allowExport: true },
+    free: { name: 'Free Trial Tier', priceLabel: '$0', billingPeriod: 'no charge', finance: true, maxExpenses: 15, maxSubscriptions: 2, allowAiScan: false, allowExport: false },
+    finance_starter: { name: 'Finance Starter', priceLabel: 'From $1.29', billingPeriod: 'week', finance: true, maxExpenses: 500, maxSubscriptions: 50, allowAiScan: true, allowExport: true },
+    finance_pro: { name: 'Finance Pro', priceLabel: 'From $1.99', billingPeriod: 'week', finance: true, maxExpenses: 5000, maxSubscriptions: 250, allowAiScan: true, allowExport: true },
+    finance_plus: { name: 'Finance Plus', priceLabel: 'From $2.99', billingPeriod: 'week', finance: true, maxExpenses: 15000, maxSubscriptions: 500, allowAiScan: true, allowExport: true },
+    finance_max: { name: 'Finance Max', priceLabel: 'From $4.49', billingPeriod: 'week', finance: true, maxExpenses: 60000, maxSubscriptions: 1000, allowAiScan: true, allowExport: true },
+};
+const billingCycles = { weekly: 7, monthly: 30, quarterly: 90, yearly: 365 };
+const planPrices = {
+    finance_starter: { weekly: 1.29, monthly: 2.99, quarterly: 7.79, yearly: 23.99 },
+    finance_pro: { weekly: 1.99, monthly: 4.99, quarterly: 12.99, yearly: 39.99 },
+    finance_plus: { weekly: 2.99, monthly: 7.99, quarterly: 20.79, yearly: 63.99 },
+    finance_max: { weekly: 4.49, monthly: 11.99, quarterly: 31.19, yearly: 95.99 },
 };
 const allowedPlans = Object.keys(planRules);
 const allowedCurrencies = ['USD', 'CLP', 'EUR', 'MXN'];
@@ -22,7 +29,7 @@ function ratesJson() {
 }
 function publicUser(user) {
     const activePlan = Object.prototype.hasOwnProperty.call(planRules, user.active_plan) ? user.active_plan : 'free';
-    return { id: user.id, username: user.username, first_name: user.first_name, last_name: user.last_name, email: user.email, active_plan: activePlan };
+    return { id: user.id, username: user.username, first_name: user.first_name, last_name: user.last_name, email: user.email, active_plan: activePlan, billing_cycle: user.billing_cycle || null, plan_status: user.plan_status || 'active', plan_renews_at: user.plan_renews_at || null };
 }
 async function authSnapshot(db, user) {
     const activePlan = Object.prototype.hasOwnProperty.call(planRules, user.active_plan) ? user.active_plan : 'free';
@@ -160,12 +167,12 @@ async function authenticate(request, db) {
     const session = await db.prepare('SELECT token, user_id, expires_at FROM sessions WHERE token = ? AND expires_at > ?').bind(match[1], new Date().toISOString()).first();
     if (!session)
         return null;
-    const user = await db.prepare('SELECT id, username, first_name, last_name, email, active_plan, password_hash, password_salt FROM users WHERE id = ?').bind(session.user_id).first();
+    const user = await db.prepare('SELECT id, username, first_name, last_name, email, active_plan, billing_cycle, plan_status, plan_renews_at, whop_membership_id, password_hash, password_salt FROM users WHERE id = ?').bind(session.user_id).first();
     return user ? { user, token: session.token } : null;
 }
 function requirePlan(user) {
     const rule = Object.prototype.hasOwnProperty.call(planRules, user.active_plan) ? planRules[user.active_plan] : null;
-    if (!rule?.finance)
+    if (!rule?.finance || !hasCurrentPlan(user))
         return json({ error: 'An active finance plan is required.' }, 403);
     return null;
 }
@@ -184,6 +191,76 @@ function validDate(value) {
 function amountToUsd(amount, currency) {
     return Math.round((amount / currencyRates[currency]) * 100) / 100;
 }
+async function readWebhookBody(request, maxBytes = 1_000_000) {
+    const reader = request.body?.getReader();
+    if (!reader) return null;
+    const chunks = [];
+    let total = 0;
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) { await reader.cancel(); return null; }
+        chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return new TextDecoder().decode(bytes);
+}
+function hasCurrentPlan(user) {
+    return user.plan_status !== 'expired' && (!user.plan_renews_at || Date.parse(user.plan_renews_at) > Date.now());
+}
+function cycleRenewalDate(cycle, now = new Date()) {
+    return new Date(now.getTime() + billingCycles[cycle] * 86400_000).toISOString();
+}
+async function createWhopCheckout(env, user, planId, cycle) {
+    if (!env.WHOP_API_KEY)
+        return { error: json({ error: 'Checkout is temporarily unavailable.' }, 503) };
+    const price = planPrices[planId]?.[cycle];
+    if (!price)
+        return { error: json({ error: 'Invalid plan or billing cycle.' }, 400) };
+    const response = await fetch('https://api.whop.com/api/v1/checkout_configurations', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.WHOP_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            account_id: 'biz_9YjNmWoJXjN4t7',
+            variant: { billing_type: 'renewal', billing_period: billingCycles[cycle], currency: 'usd', initial_price: price, renewal_price: price, release_method: 'buy_now', visibility: 'visible' },
+            metadata: { user_id: user.id, user_email: user.email, plan_code: planId, billing_cycle: cycle },
+        }),
+    });
+    const result = await response.json().catch(() => null);
+    const purchaseUrl = result?.purchase_url;
+    if (!response.ok || typeof result?.id !== 'string' || typeof purchaseUrl !== 'string' || !/^https:\/\/(?:www\.)?whop\.com\//i.test(purchaseUrl))
+        return { error: json({ error: 'Could not create a Whop checkout.' }, 502) };
+    return { checkoutId: result.id, purchaseUrl };
+}
+function decodeWebhookSecret(secret) {
+    const value = secret.startsWith('whsec_') ? secret.slice(6) : secret;
+    const binary = atob(value);
+    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+async function verifyWhopWebhook(request, rawBody, secret) {
+    if (!secret)
+        return false;
+    const id = request.headers.get('webhook-id') || '';
+    const timestamp = request.headers.get('webhook-timestamp') || '';
+    const signatures = request.headers.get('webhook-signature') || '';
+    const seconds = Number(timestamp);
+    if (!id || !Number.isFinite(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300)
+        return false;
+    let key;
+    try { key = await crypto.subtle.importKey('raw', decodeWebhookSecret(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']); }
+    catch { return false; }
+    const digest = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(`${id}.${timestamp}.${rawBody}`)))));
+    return signatures.split(' ').some((signature) => {
+        const match = /^v1,([A-Za-z0-9+/]+=*)$/.exec(signature);
+        if (!match || match[1].length !== digest.length) return false;
+        let difference = 0;
+        for (let index = 0; index < digest.length; index++) difference |= digest.charCodeAt(index) ^ match[1].charCodeAt(index);
+        return difference === 0;
+    });
+}
 async function handle(request, env) {
     const db = env['CRAFTERS-HORIZON'];
     const url = new URL(request.url);
@@ -193,6 +270,41 @@ async function handle(request, env) {
         return new Response(null, { status: 204 });
     if (method === 'GET' && path === '/api/rates')
         return ratesJson();
+    if (method === 'POST' && path === '/api/webhooks/whop') {
+        const rawBody = await readWebhookBody(request);
+        if (rawBody === null) return json({ error: 'Webhook payload is too large or unavailable.' }, 413);
+        if (!(await verifyWhopWebhook(request, rawBody, env.WHOP_WEBHOOK_SECRET)))
+            return json({ error: 'Invalid webhook signature.' }, 401);
+        let event;
+        try { event = JSON.parse(rawBody); } catch { return json({ error: 'Invalid webhook payload.' }, 400); }
+        const eventType = event?.type || event?.event;
+        if (!['payment.succeeded', 'membership.activated'].includes(eventType))
+            return json({ received: true });
+        const data = event?.data && typeof event.data === 'object' ? event.data : event;
+        const membership = data.membership && typeof data.membership === 'object' ? data.membership : data;
+        const metadata = data.metadata || membership.metadata || {};
+        const userId = metadata.user_id;
+        const planId = metadata.plan_code;
+        const cycle = metadata.billing_cycle;
+        if (typeof userId !== 'string' || !Object.hasOwn(planPrices, planId) || !Object.hasOwn(billingCycles, cycle))
+            return json({ error: 'Missing or invalid checkout metadata.' }, 400);
+        const user = await db.prepare('SELECT id FROM users WHERE id = ?').bind(userId).first();
+        if (!user)
+            return json({ error: 'Billing user not found.' }, 404);
+        const now = new Date();
+        const renewalValue = data.renewal_period_end || data.current_period_end || membership.renewal_period_end || membership.current_period_end;
+        const parsedRenewal = renewalValue ? new Date(renewalValue) : null;
+        const renewsAt = parsedRenewal && Number.isFinite(parsedRenewal.getTime()) ? parsedRenewal.toISOString() : cycleRenewalDate(cycle, now);
+        const purchasedAt = typeof data.created_at === 'string' && Number.isFinite(Date.parse(data.created_at)) ? new Date(data.created_at).toISOString() : now.toISOString();
+        const paymentId = typeof data.id === 'string' && eventType === 'payment.succeeded' ? data.id : null;
+        const membershipId = typeof membership.id === 'string' ? membership.id : (typeof data.membership_id === 'string' ? data.membership_id : null);
+        const eventId = request.headers.get('webhook-id') || (typeof event.id === 'string' ? event.id : randomId(18));
+        const duplicate = await db.prepare('SELECT id FROM billing_history WHERE whop_event_id = ? OR (? IS NOT NULL AND whop_payment_id = ?) LIMIT 1').bind(eventId, paymentId, paymentId).first();
+        if (duplicate) return json({ received: true, duplicate: true });
+        await db.prepare("UPDATE users SET active_plan = ?, billing_cycle = ?, plan_status = 'active', plan_renews_at = ?, whop_membership_id = ? WHERE id = ?").bind(planId, cycle, renewsAt, membershipId, userId).run();
+        await db.prepare('INSERT OR IGNORE INTO billing_history (id, user_id, whop_payment_id, whop_event_id, plan_name, amount, purchased_at, renews_at, billing_cycle) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(randomId(18), userId, paymentId, eventId, planRules[planId].name, planPrices[planId][cycle], purchasedAt, renewsAt, cycle).run();
+        return json({ received: true });
+    }
     if (method === 'POST' && path === '/api/auth/register') {
         const body = await readBody(request);
         const username = typeof body?.username === 'string' ? body.username.trim() : '';
@@ -225,7 +337,7 @@ async function handle(request, env) {
         const password = body?.password;
         if (!identity || identity.length > 254 || !validPassword(password))
             return json({ error: 'Invalid username/email or password.' }, 401);
-        const user = await db.prepare('SELECT id, username, first_name, last_name, email, active_plan, password_hash, password_salt FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?) LIMIT 1').bind(identity, identity).first();
+        const user = await db.prepare('SELECT id, username, first_name, last_name, email, active_plan, billing_cycle, plan_status, plan_renews_at, whop_membership_id, password_hash, password_salt FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?) LIMIT 1').bind(identity, identity).first();
         if (!user || !equalHash(await hashPassword(password, user.password_salt), user.password_hash))
             return json({ error: 'Invalid username/email or password.' }, 401);
         const session = await createSession(db, user.id);
@@ -260,9 +372,56 @@ async function handle(request, env) {
     const auth = await authenticate(request, db);
     if (!auth)
         return json({ error: 'Authentication required.' }, 401);
+    if (method === 'POST' && path === '/api/checkout/create') {
+        const body = await readBody(request);
+        const planId = body?.planId;
+        const cycle = body?.billingCycle;
+        if (!Object.hasOwn(planPrices, planId) || !Object.hasOwn(billingCycles, cycle))
+            return json({ error: 'Invalid plan or billing cycle.' }, 400);
+        const checkout = await createWhopCheckout(env, auth.user, planId, cycle);
+        return checkout.error || json({ checkoutId: checkout.checkoutId, purchaseUrl: checkout.purchaseUrl }, 201);
+    }
+    if (method === 'POST' && path === '/api/subscription/plan/cancel') {
+        if (auth.user.whop_membership_id) {
+            if (!env.WHOP_API_KEY) return json({ error: 'Cancellation is temporarily unavailable.' }, 503);
+            const response = await fetch(`https://api.whop.com/api/v1/memberships/${encodeURIComponent(auth.user.whop_membership_id)}/cancel`, {
+                method: 'POST', headers: { Authorization: `Bearer ${env.WHOP_API_KEY}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cancel_at_period_end: true }),
+            });
+            if (!response.ok) return json({ error: 'Whop could not cancel this membership. Please try again.' }, 502);
+        }
+        await db.prepare("UPDATE users SET plan_status = 'cancelled' WHERE id = ? AND active_plan != 'free'").bind(auth.user.id).run();
+        return json({ ok: true });
+    }
+    if (method === 'POST' && path === '/api/subscription/plan/renew') {
+        const planId = auth.user.active_plan;
+        const cycle = auth.user.billing_cycle;
+        if (!Object.hasOwn(planPrices, planId) || !Object.hasOwn(billingCycles, cycle))
+            return json({ error: 'There is no paid plan to renew.' }, 409);
+        const checkout = await createWhopCheckout(env, auth.user, planId, cycle);
+        return checkout.error || json({ checkoutId: checkout.checkoutId, purchaseUrl: checkout.purchaseUrl }, 201);
+    }
+    if (method === 'DELETE' && path === '/api/subscription/plan') {
+        const expired = !hasCurrentPlan(auth.user);
+        if (!expired && auth.user.active_plan !== 'free') {
+            if (!auth.user.whop_membership_id || !env.WHOP_API_KEY)
+                return json({ error: 'The provider membership cannot be cancelled right now.' }, 503);
+            const response = await fetch(`https://api.whop.com/api/v1/memberships/${encodeURIComponent(auth.user.whop_membership_id)}/cancel`, {
+                method: 'POST', headers: { Authorization: `Bearer ${env.WHOP_API_KEY}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cancel_at_period_end: false }),
+            });
+            if (!response.ok) return json({ error: 'Whop could not cancel this membership. Please try again.' }, 502);
+        }
+        await db.prepare("UPDATE users SET active_plan = 'free', billing_cycle = NULL, plan_status = 'active', plan_renews_at = NULL, whop_membership_id = NULL WHERE id = ?").bind(auth.user.id).run();
+        return json({ ok: true });
+    }
+    if (method === 'GET' && path === '/api/billing/history') {
+        const result = await db.prepare('SELECT plan_name, amount, purchased_at, renews_at, billing_cycle FROM billing_history WHERE user_id = ? ORDER BY purchased_at DESC LIMIT 100').bind(auth.user.id).all();
+        return json({ invoices: result.results });
+    }
     if (method === 'POST' && path === '/api/receipts/scan') {
         const rule = planRules[auth.user.active_plan];
-        if (!rule?.allowAiScan)
+        if (!rule?.allowAiScan || !hasCurrentPlan(auth.user))
             return json({ error: 'AI receipt scanning requires an eligible plan.', upgradeRequired: true }, 403);
         if (!env.AI || typeof env.AI.run !== 'function')
             return json({ error: 'Receipt scanning is temporarily unavailable.' }, 503);

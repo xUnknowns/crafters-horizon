@@ -9,12 +9,30 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL,
   active_plan TEXT DEFAULT 'free',
+  billing_cycle TEXT,
+  plan_status TEXT NOT NULL DEFAULT 'active',
+  plan_renews_at TEXT,
+  whop_membership_id TEXT,
   ai_scans_used INTEGER DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_ci ON users (lower(username));
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_ci ON users (lower(email));
+
+CREATE TABLE IF NOT EXISTS billing_history (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL,
+  whop_payment_id TEXT UNIQUE,
+  whop_event_id TEXT UNIQUE,
+  plan_name TEXT NOT NULL,
+  amount REAL NOT NULL CHECK (amount >= 0),
+  purchased_at TEXT NOT NULL,
+  renews_at TEXT,
+  billing_cycle TEXT NOT NULL CHECK (billing_cycle IN ('weekly', 'monthly', 'quarterly', 'yearly')),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS billing_history_user_date_idx ON billing_history (user_id, purchased_at DESC);
 
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY NOT NULL,

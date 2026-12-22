@@ -218,27 +218,28 @@ async function createWhopCheckout(env, user, planCode, billingCycle) {
     if (!env.WHOP_API_KEY)
         return { error: json({ error: 'Checkout is temporarily unavailable.' }, 503) };
     const price = planPrices[planCode]?.[billingCycle];
-    const planTitle = planRules[planCode]?.name;
-    if (!price || !planTitle)
+    const planCfg = { title: planRules[planCode]?.name, days: billingCycles[billingCycle], price };
+    if (!planCfg.price || !planCfg.title || !planCfg.days)
         return { error: json({ error: 'Invalid plan or billing cycle.' }, 400) };
     const whopRes = await fetch('https://api.whop.com/api/v1/checkout_configurations', {
         method: 'POST',
         headers: { Authorization: `Bearer ${env.WHOP_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
             account_id: 'biz_9YjNmWoJXjN4t7',
+            mode: 'payment',
             redirect_url: `https://craftershorizon.pages.dev/confirm?plan=${planCode}&cycle=${billingCycle}`,
             metadata: { user_id: user.id, user_email: user.email, plan_code: planCode, billing_cycle: billingCycle },
-            plan: {
+            variant: {
                 company_id: 'biz_9YjNmWoJXjN4t7',
-                title: planTitle,
-                plan_type: 'renewal',
-                billing_period: billingCycles[billingCycle],
-                initial_price: price,
-                renewal_price: price,
+                title: `Crafters Horizon — ${planCfg.title}`,
+                billing_type: 'renewal',
+                billing_period: planCfg.days,
+                initial_price: planCfg.price,
+                renewal_price: planCfg.price,
                 currency: 'usd',
                 product: {
                     external_identifier: `crafters_horizon_${planCode}`,
-                    title: `Crafters Horizon — ${planTitle}`,
+                    title: `Crafters Horizon — ${planCfg.title}`,
                 },
             },
         }),

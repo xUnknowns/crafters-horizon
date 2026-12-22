@@ -1,10 +1,10 @@
 // Keep these plan rules authoritative for every finance route.
 const planRules = {
-    free: { finance: true, maxExpenses: 15, maxSubscriptions: 2, allowAiScan: false },
-    finance_weekly: { finance: true, maxExpenses: 500, maxSubscriptions: 50, allowAiScan: true },
-    finance_monthly: { finance: true, maxExpenses: 5000, maxSubscriptions: 250, allowAiScan: true },
-    finance_quarterly: { finance: true, maxExpenses: 15000, maxSubscriptions: 500, allowAiScan: true },
-    finance_annual: { finance: true, maxExpenses: 60000, maxSubscriptions: 1000, allowAiScan: true },
+    free: { name: 'Free Trial', priceLabel: '$0', billingPeriod: 'no charge', finance: true, maxExpenses: 15, maxSubscriptions: 2, allowAiScan: false, allowExport: false },
+    finance_weekly: { name: 'Finance Weekly', priceLabel: '$1.99', billingPeriod: 'week', finance: true, maxExpenses: 500, maxSubscriptions: 50, allowAiScan: true, allowExport: true },
+    finance_monthly: { name: 'Finance Monthly', priceLabel: '$4.99', billingPeriod: 'month', finance: true, maxExpenses: 5000, maxSubscriptions: 250, allowAiScan: true, allowExport: true },
+    finance_quarterly: { name: 'Finance Quarterly', priceLabel: '$12.99', billingPeriod: 'quarter', finance: true, maxExpenses: 15000, maxSubscriptions: 500, allowAiScan: true, allowExport: true },
+    finance_annual: { name: 'Finance Annual', priceLabel: '$39.99', billingPeriod: 'year', finance: true, maxExpenses: 60000, maxSubscriptions: 1000, allowAiScan: true, allowExport: true },
 };
 const allowedPlans = Object.keys(planRules);
 const allowedCurrencies = ['USD', 'CLP', 'EUR', 'MXN'];
@@ -21,7 +21,20 @@ function ratesJson() {
     });
 }
 function publicUser(user) {
-    return { id: user.id, username: user.username, first_name: user.first_name, last_name: user.last_name, email: user.email, active_plan: user.active_plan || 'free' };
+    const activePlan = Object.prototype.hasOwnProperty.call(planRules, user.active_plan) ? user.active_plan : 'free';
+    return { id: user.id, username: user.username, first_name: user.first_name, last_name: user.last_name, email: user.email, active_plan: activePlan };
+}
+async function authSnapshot(db, user) {
+    const activePlan = Object.prototype.hasOwnProperty.call(planRules, user.active_plan) ? user.active_plan : 'free';
+    const [expenseCount, subscriptionCount] = await Promise.all([
+        db.prepare("SELECT COUNT(*) AS count FROM expenses WHERE user_id = ? AND created_at >= strftime('%Y-%m-01T00:00:00Z', 'now')").bind(user.id).first(),
+        db.prepare('SELECT COUNT(*) AS count FROM subscriptions WHERE user_id = ?').bind(user.id).first(),
+    ]);
+    return {
+        user: { ...publicUser({ ...user, active_plan: activePlan }), active_plan: activePlan },
+        planLimits: planRules[activePlan],
+        usage: { expensesThisMonth: Number(expenseCount?.count || 0), activeSubscriptions: Number(subscriptionCount?.count || 0) },
+    };
 }
 function randomId(bytes = 32) {
     const data = crypto.getRandomValues(new Uint8Array(bytes));
@@ -151,7 +164,7 @@ async function authenticate(request, db) {
     return user ? { user, token: session.token } : null;
 }
 function requirePlan(user) {
-    const rule = planRules[user.active_plan];
+    const rule = Object.prototype.hasOwnProperty.call(planRules, user.active_plan) ? planRules[user.active_plan] : null;
     if (!rule?.finance)
         return json({ error: 'An active finance plan is required.' }, 403);
     return null;
@@ -202,7 +215,8 @@ async function handle(request, env) {
             return json({ error: 'Username or email is already registered.' }, 409);
         }
         const session = await createSession(db, id);
-        return json({ user: { id, username, first_name: firstName, last_name: lastName, email, active_plan: 'free' }, token: session.token, expiresAt: session.expiresAt }, 201);
+        const account = await db.prepare('SELECT id, username, first_name, last_name, email, active_plan FROM users WHERE id = ?').bind(id).first();
+        return json({ ...await authSnapshot(db, account), token: session.token, expiresAt: session.expiresAt }, 201);
     }
     if (method === 'POST' && path === '/api/auth/login') {
         const body = await readBody(request);
@@ -215,11 +229,11 @@ async function handle(request, env) {
         if (!user || !equalHash(await hashPassword(password, user.password_salt), user.password_hash))
             return json({ error: 'Invalid username/email or password.' }, 401);
         const session = await createSession(db, user.id);
-        return json({ user: publicUser(user), token: session.token, expiresAt: session.expiresAt });
+        return json({ ...await authSnapshot(db, user), token: session.token, expiresAt: session.expiresAt });
     }
     if (method === 'GET' && path === '/api/auth/me') {
         const auth = await authenticate(request, db);
-        return auth ? json({ user: publicUser(auth.user) }) : json({ error: 'Authentication required.' }, 401);
+        return auth ? json(await authSnapshot(db, auth.user)) : json({ error: 'Authentication required.' }, 401);
     }
     if (method === 'POST' && path === '/api/auth/logout') {
         const auth = await authenticate(request, db);
@@ -305,12 +319,12 @@ async function handle(request, env) {
             if (!Number.isFinite(amountUsd) || amountUsd <= 0 || amountUsd > 1_000_000_000)
                 return json({ error: 'Invalid expense details.' }, 400);
             if ((count?.count || 0) >= rule.maxExpenses)
-                return json({ error: 'Monthly expense limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429);
+                return json({ error: 'Monthly expense limit reached.', upgradeRequired: true }, 403);
             const id = randomId(18);
             const normalizedDate = new Date(occurredAt).toISOString();
             const inserted = await db.prepare("INSERT INTO expenses (id, user_id, merchant, category, amount, currency, occurred_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM expenses WHERE user_id = ? AND created_at >= strftime('%Y-%m-01T00:00:00Z', 'now')) < ?").bind(id, auth.user.id, merchant, category, amountUsd, 'USD', normalizedDate, auth.user.id, rule.maxExpenses).run();
             if (!inserted.meta.changes)
-                return json({ error: 'Monthly expense limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429);
+                return json({ error: 'Monthly expense limit reached.', upgradeRequired: true }, 403);
             return json({ id, merchant, category, amount: amountUsd, currency: 'USD', occurred_at: normalizedDate }, 201);
         }
         if (method === 'PUT' && path.startsWith('/api/expenses/')) {
@@ -366,7 +380,7 @@ async function handle(request, env) {
             const normalizedDate = new Date(nextBillingAt).toISOString();
             const inserted = await db.prepare('INSERT INTO subscriptions (id, user_id, name, category, amount, currency, billing_cycle, next_billing_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM subscriptions WHERE user_id = ?) < ?').bind(id, auth.user.id, name, category, amountUsd, 'USD', billingCycle, normalizedDate, auth.user.id, rule.maxSubscriptions).run();
             if (!inserted.meta.changes)
-                return json({ error: 'Subscription limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429);
+                return json({ error: 'Subscription limit reached.', upgradeRequired: true }, 403);
             return json({ id, name, category, amount: amountUsd, currency: 'USD', billing_cycle: billingCycle, next_billing_at: normalizedDate }, 201);
         }
         if (method === 'PUT' && path.startsWith('/api/subscriptions/')) {

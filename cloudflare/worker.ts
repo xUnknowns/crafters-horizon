@@ -215,6 +215,22 @@ async function handle(request: Request, env: Env): Promise<Response> {
       if (!inserted.meta.changes) return json({ error: 'Monthly expense limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429)
       return json({ id, merchant, category, amount: amountUsd, currency: 'USD', occurred_at: normalizedDate }, 201)
     }
+    if (method === 'PUT' && path.startsWith('/api/expenses/')) {
+      const id = path.slice('/api/expenses/'.length)
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return json({ error: 'Invalid expense id.' }, 400)
+      const body = await readBody(request)
+      const amount = Number(body?.amount)
+      const currency = body?.currency
+      const merchant = typeof body?.merchant === 'string' ? body.merchant.trim() : ''
+      const category = typeof body?.category === 'string' ? body.category.trim() : ''
+      const occurredAt = body?.occurredAt
+      if (!validText(merchant, 1, 120) || !validText(category, 1, 60) || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000 || !allowedCurrencies.includes(currency as typeof allowedCurrencies[number]) || !validDate(occurredAt)) return json({ error: 'Invalid expense details.' }, 400)
+      const amountUsd = amountToUsd(amount, currency as typeof allowedCurrencies[number])
+      if (!Number.isFinite(amountUsd) || amountUsd <= 0 || amountUsd > 1_000_000_000) return json({ error: 'Invalid expense details.' }, 400)
+      const normalizedDate = new Date(occurredAt).toISOString()
+      const result = await db.prepare('UPDATE expenses SET merchant = ?, category = ?, amount = ?, currency = ?, occurred_at = ? WHERE id = ? AND user_id = ?').bind(merchant, category, amountUsd, 'USD', normalizedDate, id, auth.user.id).run()
+      return result.meta.changes ? json({ id, merchant, category, amount: amountUsd, currency: 'USD', occurred_at: normalizedDate }) : json({ error: 'Expense not found.' }, 404)
+    }
     if (method === 'DELETE' && path.startsWith('/api/expenses/')) {
       const id = path.slice('/api/expenses/'.length)
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return json({ error: 'Invalid expense id.' }, 400)
@@ -247,6 +263,23 @@ async function handle(request: Request, env: Env): Promise<Response> {
       if (!inserted.meta.changes) return json({ error: 'Subscription limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429)
       return json({ id, name, category, amount: amountUsd, currency: 'USD', billing_cycle: billingCycle, next_billing_at: normalizedDate }, 201)
     }
+    if (method === 'PUT' && path.startsWith('/api/subscriptions/')) {
+      const id = path.slice('/api/subscriptions/'.length)
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return json({ error: 'Invalid subscription id.' }, 400)
+      const body = await readBody(request)
+      const name = typeof body?.name === 'string' ? body.name.trim() : ''
+      const category = typeof body?.category === 'string' ? body.category.trim() : ''
+      const amount = Number(body?.amount)
+      const currency = body?.currency
+      const billingCycle = body?.billingCycle
+      const nextBillingAt = body?.nextBillingAt
+      if (!validText(name, 1, 120) || !validText(category, 1, 60) || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000 || !allowedCurrencies.includes(currency as typeof allowedCurrencies[number]) || typeof billingCycle !== 'string' || !['weekly', 'monthly', 'quarterly', 'annual'].includes(billingCycle) || !validDate(nextBillingAt)) return json({ error: 'Invalid subscription details.' }, 400)
+      const amountUsd = amountToUsd(amount, currency as typeof allowedCurrencies[number])
+      if (!Number.isFinite(amountUsd) || amountUsd <= 0 || amountUsd > 1_000_000_000) return json({ error: 'Invalid subscription details.' }, 400)
+      const normalizedDate = new Date(nextBillingAt).toISOString()
+      const result = await db.prepare('UPDATE subscriptions SET name = ?, category = ?, amount = ?, currency = ?, billing_cycle = ?, next_billing_at = ? WHERE id = ? AND user_id = ?').bind(name, category, amountUsd, 'USD', billingCycle, normalizedDate, id, auth.user.id).run()
+      return result.meta.changes ? json({ id, name, category, amount: amountUsd, currency: 'USD', billing_cycle: billingCycle, next_billing_at: normalizedDate }) : json({ error: 'Subscription not found.' }, 404)
+    }
     if (method === 'DELETE' && path.startsWith('/api/subscriptions/')) {
       const id = path.slice('/api/subscriptions/'.length)
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return json({ error: 'Invalid subscription id.' }, 400)
@@ -274,6 +307,27 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const budget = await db.prepare('SELECT id, category, monthly_limit, currency FROM budgets WHERE user_id = ? AND category = ?').bind(auth.user.id, category).first()
       return json(budget, 200)
     }
+    if (method === 'PUT' && path.startsWith('/api/budgets/')) {
+      const id = path.slice('/api/budgets/'.length)
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return json({ error: 'Invalid budget id.' }, 400)
+      const body = await readBody(request)
+      const category = typeof body?.category === 'string' ? body.category.trim() : ''
+      const monthlyLimit = Number(body?.monthlyLimit)
+      const currency = body?.currency
+      if (!validText(category, 1, 60) || !Number.isFinite(monthlyLimit) || monthlyLimit <= 0 || monthlyLimit > 1_000_000_000 || !allowedCurrencies.includes(currency as typeof allowedCurrencies[number])) return json({ error: 'Invalid monthly budget.' }, 400)
+      const monthlyLimitUsd = amountToUsd(monthlyLimit, currency as typeof allowedCurrencies[number])
+      if (!Number.isFinite(monthlyLimitUsd) || monthlyLimitUsd <= 0 || monthlyLimitUsd > 1_000_000_000) return json({ error: 'Invalid monthly budget.' }, 400)
+      const duplicate = await db.prepare('SELECT id FROM budgets WHERE user_id = ? AND category = ? AND id != ?').bind(auth.user.id, category, id).first<{ id: string }>()
+      if (duplicate) return json({ error: 'A budget already exists for this category.' }, 409)
+      let result
+      try {
+        result = await db.prepare("UPDATE budgets SET category = ?, monthly_limit = ?, currency = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND user_id = ?").bind(category, monthlyLimitUsd, 'USD', id, auth.user.id).run()
+      } catch {
+        return json({ error: 'A budget already exists for this category.' }, 409)
+      }
+      if (!result.meta.changes) return json({ error: 'Budget not found.' }, 404)
+      return json(await db.prepare('SELECT id, category, monthly_limit, currency FROM budgets WHERE id = ? AND user_id = ?').bind(id, auth.user.id).first())
+    }
     if (method === 'DELETE' && path.startsWith('/api/budgets/')) {
       const id = path.slice('/api/budgets/'.length)
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return json({ error: 'Invalid budget id.' }, 400)
@@ -289,7 +343,7 @@ export default {
     const response = await handle(request, env).catch(() => json({ error: 'An unexpected server error occurred.' }, 500))
     const headers = new Headers(response.headers)
     headers.set('Access-Control-Allow-Origin', '*')
-    headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
+    headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
     headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
     headers.set('Access-Control-Max-Age', '86400')
     headers.set('Vary', 'Origin')

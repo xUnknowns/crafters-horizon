@@ -18,6 +18,8 @@ type CustomDropdownProps<Value extends string> = {
   triggerClassName?: string
   align?: 'start' | 'end'
   name?: string
+  languageStyle?: boolean
+  languageHeading?: string
 }
 
 export function CustomDropdown<Value extends string>({
@@ -29,6 +31,8 @@ export function CustomDropdown<Value extends string>({
   triggerClassName = '',
   align = 'start',
   name,
+  languageStyle = false,
+  languageHeading = 'LANGUAGE',
 }: CustomDropdownProps<Value>) {
   const [open, setOpen] = useState(false)
   const listboxId = useId()
@@ -84,8 +88,9 @@ export function CustomDropdown<Value extends string>({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: -4 }}
             transition={{ duration: 0.16, ease: 'easeOut' }}
-            className={`absolute top-full z-50 mt-2 min-w-full origin-top rounded-2xl border border-border bg-background p-1.5 text-foreground shadow-lg shadow-black/10 backdrop-blur-xl ${align === 'end' ? 'right-0' : 'left-0'}`}
+            className={`absolute top-full z-50 mt-2 min-w-full origin-top rounded-2xl border border-border bg-background p-1.5 text-foreground shadow-lg shadow-black/10 backdrop-blur-xl ${languageStyle ? 'w-80' : ''} ${align === 'end' ? 'right-0' : 'left-0'}`}
           >
+            {languageStyle && <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{languageHeading}</p>}
             {options.map((option) => {
               const selected = option.value === value
               return (
@@ -106,10 +111,13 @@ export function CustomDropdown<Value extends string>({
                     onChange(option.value)
                     setOpen(false)
                   }}
-                  className={`flex w-full items-center justify-between gap-5 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${selected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted hover:text-foreground'}`}
+                  className={`flex w-full items-center justify-between gap-5 rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${languageStyle ? 'text-foreground hover:bg-muted' : selected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted hover:text-foreground'}`}
                 >
-                  <span className="whitespace-nowrap">{option.label}</span>
-                  {selected && <Check aria-hidden="true" size={15} className="shrink-0 text-primary" />}
+                  <span className="flex min-w-0 items-center gap-3">
+                    {languageStyle && <span className={`grid size-8 shrink-0 place-items-center rounded-md text-xs font-bold ${selected ? 'bg-emerald-500/15 text-emerald-400' : 'bg-muted text-muted-foreground'}`}>{option.value.toUpperCase()}</span>}
+                    <span className="whitespace-nowrap">{option.label}</span>
+                  </span>
+                  {selected && <Check aria-hidden="true" size={17} className={`shrink-0 ${languageStyle ? 'text-emerald-400' : 'text-primary'}`} />}
                 </button>
               )
             })}

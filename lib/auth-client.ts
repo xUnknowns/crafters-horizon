@@ -11,15 +11,18 @@ export type UserProfile = {
   last_name: string
   email: string
   active_plan: string
+  billing_cycle: 'weekly' | 'monthly' | 'quarterly' | 'yearly' | null
+  plan_status: 'active' | 'cancelled' | 'expired'
+  plan_renews_at: string | null
 }
 
 export type Usage = { expensesThisMonth: number; activeSubscriptions: number }
 export type AuthSnapshot = { user: UserProfile; planLimits: PlanLimits; usage: Usage }
 type AuthResponse = AuthSnapshot & { token: string; expiresAt: string }
 
-async function request<T>(path: string, body?: unknown, token?: string): Promise<T> {
+async function request<T>(path: string, body?: unknown, token?: string, method: 'GET' | 'POST' | 'DELETE' = body === undefined ? 'GET' : 'POST'): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -39,4 +42,10 @@ export const authApi = {
   logout: (token: string) => request<{ ok: true }>('/api/auth/logout', {}, token),
   changePassword: (token: string, currentPassword: string, newPassword: string) =>
     request<{ ok: true }>('/api/auth/password', { currentPassword, newPassword }, token),
+  createCheckout: (token: string, planId: string, billingCycle: NonNullable<UserProfile['billing_cycle']>) =>
+    request<{ checkoutId: string; purchaseUrl: string }>('/api/checkout/create', { planId, billingCycle }, token),
+  cancelPlan: (token: string) => request<{ ok: true }>('/api/subscription/plan/cancel', {}, token),
+  renewPlan: (token: string) => request<{ checkoutId: string; purchaseUrl: string }>('/api/subscription/plan/renew', {}, token),
+  clearPlan: (token: string) => request<{ ok: true }>('/api/subscription/plan', undefined, token, 'DELETE'),
+  billingHistory: (token: string) => request<{ invoices: { plan_name: string; amount: number; purchased_at: string; renews_at: string | null; billing_cycle: string }[] }>('/api/billing/history', undefined, token),
 }

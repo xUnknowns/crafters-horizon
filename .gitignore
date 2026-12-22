@@ -1,1 +1,4 @@
 *.tsbuildinfo
+
+# Private Cloudflare Worker source
+cloudflare/

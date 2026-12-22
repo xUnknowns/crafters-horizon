@@ -27,12 +27,18 @@ const planRules: Record<Plan, PlanRule> = {
 }
 const allowedPlans = Object.keys(planRules) as Plan[]
 const allowedCurrencies = ['USD', 'CLP', 'EUR', 'MXN'] as const
+const currencyRates = { USD: 1, CLP: 950, EUR: 0.92, MXN: 20.1 } as const
 const encoder = new TextEncoder()
 const SESSION_DAYS = 30
 const PBKDF2_ITERATIONS = 310_000
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } })
+}
+function ratesJson(): Response {
+  return new Response(JSON.stringify({ base: 'USD', rates: currencyRates }), {
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=3600, s-maxage=3600' },
+  })
 }
 function publicUser(user: UserRow): PublicUser {
   return { id: user.id, username: user.username, first_name: user.first_name, last_name: user.last_name, email: user.email, active_plan: user.active_plan || 'free' }
@@ -104,7 +110,14 @@ function validText(value: unknown, min: number, max: number): value is string {
   return typeof value === 'string' && value.trim().length >= min && value.trim().length <= max
 }
 function validDate(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value))
+  if (typeof value !== 'string' || value.length > 40) return false
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return false
+  const dateOnly = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)
+  return dateOnly ? date.toISOString().slice(0, 10) === value : date.toISOString() === value
+}
+function amountToUsd(amount: number, currency: typeof allowedCurrencies[number]): number {
+  return Math.round((amount / currencyRates[currency]) * 100) / 100
 }
 async function handle(request: Request, env: Env): Promise<Response> {
   const db = env['CRAFTERS-HORIZON']
@@ -112,6 +125,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
   const path = url.pathname.replace(/\/$/, '') || '/'
   const method = request.method.toUpperCase()
   if (method === 'OPTIONS') return new Response(null, { status: 204 })
+  if (method === 'GET' && path === '/api/rates') return ratesJson()
 
   if (method === 'POST' && path === '/api/auth/register') {
     const body = await readBody(request)
@@ -137,7 +151,8 @@ async function handle(request: Request, env: Env): Promise<Response> {
 
   if (method === 'POST' && path === '/api/auth/login') {
     const body = await readBody(request)
-    const identity = typeof body?.identity === 'string' ? body.identity.trim() : ''
+    const identityValue = body?.identity ?? body?.username ?? body?.email
+    const identity = typeof identityValue === 'string' ? identityValue.trim() : ''
     const password = body?.password
     if (!identity || identity.length > 254 || !validPassword(password)) return json({ error: 'Invalid username/email or password.' }, 401)
     const user = await db.prepare('SELECT id, username, first_name, last_name, email, active_plan, password_hash, password_salt FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?) LIMIT 1').bind(identity, identity).first<UserRow>()
@@ -191,12 +206,14 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const rule = planRules[auth.user.active_plan]
       const count = await db.prepare("SELECT COUNT(*) AS count FROM expenses WHERE user_id = ? AND created_at >= strftime('%Y-%m-01T00:00:00Z', 'now')").bind(auth.user.id).first<{ count: number }>()
       if (!validText(merchant, 1, 120) || !validText(category, 1, 60) || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000 || !allowedCurrencies.includes(currency as typeof allowedCurrencies[number]) || !validDate(occurredAt)) return json({ error: 'Invalid expense details.' }, 400)
+      const amountUsd = amountToUsd(amount, currency as typeof allowedCurrencies[number])
+      if (!Number.isFinite(amountUsd) || amountUsd <= 0 || amountUsd > 1_000_000_000) return json({ error: 'Invalid expense details.' }, 400)
       if ((count?.count || 0) >= rule.maxExpenses) return json({ error: 'Monthly expense limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429)
       const id = randomId(18)
       const normalizedDate = new Date(occurredAt).toISOString()
-      const inserted = await db.prepare("INSERT INTO expenses (id, user_id, merchant, category, amount, currency, occurred_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM expenses WHERE user_id = ? AND created_at >= strftime('%Y-%m-01T00:00:00Z', 'now')) < ?").bind(id, auth.user.id, merchant, category, amount, currency, normalizedDate, auth.user.id, rule.maxExpenses).run()
+      const inserted = await db.prepare("INSERT INTO expenses (id, user_id, merchant, category, amount, currency, occurred_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM expenses WHERE user_id = ? AND created_at >= strftime('%Y-%m-01T00:00:00Z', 'now')) < ?").bind(id, auth.user.id, merchant, category, amountUsd, 'USD', normalizedDate, auth.user.id, rule.maxExpenses).run()
       if (!inserted.meta.changes) return json({ error: 'Monthly expense limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429)
-      return json({ id, merchant, category, amount, currency, occurred_at: normalizedDate }, 201)
+      return json({ id, merchant, category, amount: amountUsd, currency: 'USD', occurred_at: normalizedDate }, 201)
     }
     if (method === 'DELETE' && path.startsWith('/api/expenses/')) {
       const id = path.slice('/api/expenses/'.length)
@@ -220,13 +237,15 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const currency = body?.currency
       const billingCycle = body?.billingCycle
       const nextBillingAt = body?.nextBillingAt
-      if (!validText(name, 1, 120) || !validText(category, 1, 60) || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000 || !allowedCurrencies.includes(currency as typeof allowedCurrencies[number]) || !['weekly','monthly','quarterly','annual'].includes(String(billingCycle)) || !validDate(nextBillingAt)) return json({ error: 'Invalid subscription details.' }, 400)
+      if (!validText(name, 1, 120) || !validText(category, 1, 60) || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000 || !allowedCurrencies.includes(currency as typeof allowedCurrencies[number]) || typeof billingCycle !== 'string' || !['weekly', 'monthly', 'quarterly', 'annual'].includes(billingCycle) || !validDate(nextBillingAt)) return json({ error: 'Invalid subscription details.' }, 400)
+      const amountUsd = amountToUsd(amount, currency as typeof allowedCurrencies[number])
+      if (!Number.isFinite(amountUsd) || amountUsd <= 0 || amountUsd > 1_000_000_000) return json({ error: 'Invalid subscription details.' }, 400)
       const rule = planRules[auth.user.active_plan]
       const id = randomId(18)
       const normalizedDate = new Date(nextBillingAt).toISOString()
-      const inserted = await db.prepare('INSERT INTO subscriptions (id, user_id, name, category, amount, currency, billing_cycle, next_billing_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM subscriptions WHERE user_id = ?) < ?').bind(id, auth.user.id, name, category, amount, currency, billingCycle, normalizedDate, auth.user.id, rule.maxSubscriptions).run()
+      const inserted = await db.prepare('INSERT INTO subscriptions (id, user_id, name, category, amount, currency, billing_cycle, next_billing_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM subscriptions WHERE user_id = ?) < ?').bind(id, auth.user.id, name, category, amountUsd, 'USD', billingCycle, normalizedDate, auth.user.id, rule.maxSubscriptions).run()
       if (!inserted.meta.changes) return json({ error: 'Subscription limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429)
-      return json({ id, name, category, amount, currency, billing_cycle: billingCycle, next_billing_at: normalizedDate }, 201)
+      return json({ id, name, category, amount: amountUsd, currency: 'USD', billing_cycle: billingCycle, next_billing_at: normalizedDate }, 201)
     }
     if (method === 'DELETE' && path.startsWith('/api/subscriptions/')) {
       const id = path.slice('/api/subscriptions/'.length)
@@ -248,8 +267,10 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const monthlyLimit = Number(body?.monthlyLimit)
       const currency = body?.currency
       if (!validText(category, 1, 60) || !Number.isFinite(monthlyLimit) || monthlyLimit <= 0 || monthlyLimit > 1_000_000_000 || !allowedCurrencies.includes(currency as typeof allowedCurrencies[number])) return json({ error: 'Invalid monthly budget.' }, 400)
+      const monthlyLimitUsd = amountToUsd(monthlyLimit, currency as typeof allowedCurrencies[number])
+      if (!Number.isFinite(monthlyLimitUsd) || monthlyLimitUsd <= 0 || monthlyLimitUsd > 1_000_000_000) return json({ error: 'Invalid monthly budget.' }, 400)
       const id = randomId(18)
-      await db.prepare('INSERT INTO budgets (id, user_id, category, monthly_limit, currency) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, category) DO UPDATE SET monthly_limit = excluded.monthly_limit, currency = excluded.currency, updated_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\', \'now\')').bind(id, auth.user.id, category, monthlyLimit, currency).run()
+      await db.prepare("INSERT INTO budgets (id, user_id, category, monthly_limit, currency) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, category) DO UPDATE SET monthly_limit = excluded.monthly_limit, currency = excluded.currency, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')").bind(id, auth.user.id, category, monthlyLimitUsd, 'USD').run()
       const budget = await db.prepare('SELECT id, category, monthly_limit, currency FROM budgets WHERE user_id = ? AND category = ?').bind(auth.user.id, category).first()
       return json(budget, 200)
     }

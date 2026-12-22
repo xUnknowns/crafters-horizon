@@ -4,6 +4,7 @@ import { FormEvent, useState } from 'react'
 import { LogOut, ShieldCheck } from 'lucide-react'
 import { authApi, type UserProfile } from '../lib/auth-client'
 import { CustomDropdown } from './custom-dropdown'
+import type { Currency } from '../lib/currency'
 import en from '../src/locales/en.json'
 import es from '../src/locales/es.json'
 
@@ -12,13 +13,15 @@ type Theme = 'default' | 'system' | 'dark'
 type Props = {
   locale: Locale
   onLocaleChange: (locale: Locale) => void
+  currency: Currency
+  onCurrencyChange: (currency: Currency) => void
   theme: Theme
   onThemeChange: (theme: Theme) => void
   user: UserProfile
   token: string
   onLogout: () => void
 }
-type Preferences = { language: Locale; currency: 'USD' | 'CLP' | 'EUR' | 'MXN'; dateFormat: 'DD/MM/YYYY' | 'MM/DD/YYYY'; theme: Theme }
+type Preferences = { language: Locale; currency: Currency; dateFormat: 'DD/MM/YYYY' | 'MM/DD/YYYY'; theme: Theme }
 const preferenceKey = 'ch_device_preferences'
 
 function readPreferences(): Preferences {
@@ -35,7 +38,7 @@ function readPreferences(): Preferences {
   }
 }
 
-export function SettingsPanel({ locale, onLocaleChange, theme, onThemeChange, user, token, onLogout }: Props) {
+export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChange, theme, onThemeChange, user, token, onLogout }: Props) {
   const t = locale === 'en' ? en : es
   const [preferences, setPreferences] = useState<Preferences>(() => typeof window === 'undefined' ? { language: locale, currency: 'USD', dateFormat: 'MM/DD/YYYY', theme } : readPreferences())
   const [message, setMessage] = useState('')
@@ -57,6 +60,7 @@ export function SettingsPanel({ locale, onLocaleChange, theme, onThemeChange, us
     setPreferences(next)
     try { localStorage.setItem(preferenceKey, JSON.stringify(next)) } catch { /* Device preferences remain usable for this session. */ }
     if (key === 'language') onLocaleChange(value as Locale)
+    if (key === 'currency') onCurrencyChange(value as Currency)
     if (key === 'theme') onThemeChange(value as Theme)
   }
 
@@ -105,7 +109,7 @@ export function SettingsPanel({ locale, onLocaleChange, theme, onThemeChange, us
       <div className="mt-3 divide-y divide-border">
         <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsLanguage}</label><CustomDropdown ariaLabel={t.settingsLanguage} value={locale} onChange={(value) => update('language', value)} options={languageOptions} className={selector} languageStyle languageHeading={locale === 'es' ? 'IDIOMA' : 'LANGUAGE'}/></div>
         <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.theme}</label><CustomDropdown ariaLabel={t.theme} value={theme} onChange={(value) => update('theme', value)} options={themeOptions} className={selector}/></div>
-        <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsCurrency}</label><CustomDropdown ariaLabel={t.settingsCurrency} value={preferences.currency} onChange={(value) => update('currency', value as Preferences['currency'])} options={currencyOptions} className={selector}/></div>
+        <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsCurrency}</label><CustomDropdown ariaLabel={t.settingsCurrency} value={currency} onChange={(value) => update('currency', value as Preferences['currency'])} options={currencyOptions} className={selector}/></div>
         <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsDateFormat}</label><CustomDropdown ariaLabel={t.settingsDateFormat} value={preferences.dateFormat} onChange={(value) => update('dateFormat', value as Preferences['dateFormat'])} options={dateOptions} className={selector}/></div>
       </div>
     </section>

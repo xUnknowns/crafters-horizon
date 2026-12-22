@@ -30,7 +30,7 @@ async function request<T>(path: string, body?: unknown, token?: string): Promise
 export const authApi = {
   register: (values: { username: string; firstName: string; lastName: string; email: string; password: string }) =>
     request<AuthResponse>('/api/auth/register', values),
-  login: (identity: string, password: string) => request<AuthResponse>('/api/auth/login', { identity, password }),
+  login: (identity: string, password: string) => request<AuthResponse>('/api/auth/login', { identity: identity.trim(), password }),
   me: (token: string) => request<{ user: UserProfile }>('/api/auth/me', undefined, token),
   logout: (token: string) => request<{ ok: true }>('/api/auth/logout', {}, token),
   changePassword: (token: string, currentPassword: string, newPassword: string) =>

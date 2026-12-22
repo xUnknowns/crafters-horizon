@@ -17,7 +17,7 @@ Crafters Horizon is a bilingual personal-finance workspace from Crafters Corpora
 - **Expense tracking:** add, edit, and remove transactions; organize them by merchant, category, date, and currency.
 - **Subscription tracking:** keep renewal dates and recurring costs visible, and mark payments as renewed.
 - **Monthly budgets:** set category limits and follow spending projections against each budget.
-- **Receipt scanning:** eligible plans can extract merchant, total, currency, category, and date from a receipt image for review before saving.
+- **Receipt scanning:** eligible plans can extract merchant, total, currency, category, date, and whether the receipt represents a subscription or a transaction. Users review the result before it is routed to the corresponding finance section.
 - **Reports:** export financial information in CSV or PDF when available on the account's plan.
 - **Multiple currencies:** choose a preferred currency and view converted amounts using the rates supplied by the API.
 - **Bilingual interface:** switch between English and Spanish.
@@ -122,7 +122,7 @@ The dashboard summarizes the user's finance activity and offers shortcuts into t
 
 ### Receipt scanner
 
-The scanner sends a receipt image to the API. The returned details are presented for the user to review and confirm before they are added as an expense. This extraction is an assistive feature; users should verify the merchant, amount, currency, category, and date against the original receipt.
+The scanner sends a receipt image to the API. The returned JSON classifies the result as a `transaction` or `subscription`; users can review and correct the classification before saving. Transactions are added to expenses, while subscriptions are saved with a billing cycle and next-renewal date in the subscriptions section. This extraction is an assistive feature; users should verify all details against the original receipt.
 
 ### Account, preferences, and plans
 
@@ -180,7 +180,7 @@ Crafters Horizon es un espacio de finanzas personales bilingüe de Crafters Corp
 - Registro, edición y eliminación de gastos, con comercio, categoría, fecha y moneda.
 - Seguimiento de suscripciones y fechas de renovación.
 - Presupuestos mensuales por categoría y proyecciones de gasto.
-- Escaneo asistido por IA para extraer datos de boletas o recibos; el usuario puede revisarlos antes de guardarlos.
+- Escaneo asistido por IA que extrae datos e identifica si el recibo corresponde a una transacción o suscripción; el usuario puede revisar el resultado antes de guardarlo en la sección correspondiente.
 - Exportación de informes CSV y PDF cuando el plan lo permite.
 - Conversión y visualización de monedas con tasas proporcionadas por la API.
 - Interfaz en inglés y español, con preferencias de tema, idioma y moneda.
@@ -221,6 +221,6 @@ Consulta la [guía oficial de requisitos de Tauri](https://tauri.app/start/prere
 
 ## Privacidad y licencia
 
-Antes de usar el servicio, consulta la [Política de privacidad](https://craftershorizon.pages.dev/privacy) y los [Términos del servicio](https://craftershorizon.pages.dev/terms). Verifica los datos que extrae el escáner de recibos antes de guardarlos.
+Antes de usar el servicio, consulta la [Política de privacidad](https://craftershorizon.pages.dev/privacy) y los [Términos del servicio](https://craftershorizon.pages.dev/terms). Verifica los datos y la clasificación del escáner antes de guardar; las transacciones van a gastos y las suscripciones requieren ciclo y próxima fecha de renovación.
 
 El software es propietario de Crafters Corporation. Todos los derechos están reservados; consulta [LICENSE](./LICENSE). No se autoriza copiar, redistribuir, modificar ni usar comercialmente este código sin permiso previo por escrito.

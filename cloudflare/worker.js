@@ -214,26 +214,43 @@ function hasCurrentPlan(user) {
 function cycleRenewalDate(cycle, now = new Date()) {
     return new Date(now.getTime() + billingCycles[cycle] * 86400_000).toISOString();
 }
-async function createWhopCheckout(env, user, planId, cycle) {
+async function createWhopCheckout(env, user, planCode, billingCycle) {
     if (!env.WHOP_API_KEY)
         return { error: json({ error: 'Checkout is temporarily unavailable.' }, 503) };
-    const price = planPrices[planId]?.[cycle];
-    if (!price)
+    const price = planPrices[planCode]?.[billingCycle];
+    const planTitle = planRules[planCode]?.name;
+    if (!price || !planTitle)
         return { error: json({ error: 'Invalid plan or billing cycle.' }, 400) };
-    const response = await fetch('https://api.whop.com/api/v1/checkout_configurations', {
+    const whopRes = await fetch('https://api.whop.com/api/v1/checkout_configurations', {
         method: 'POST',
         headers: { Authorization: `Bearer ${env.WHOP_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
             account_id: 'biz_9YjNmWoJXjN4t7',
-            variant: { billing_type: 'renewal', billing_period: billingCycles[cycle], currency: 'usd', initial_price: price, renewal_price: price, release_method: 'buy_now', visibility: 'visible' },
-            metadata: { user_id: user.id, user_email: user.email, plan_code: planId, billing_cycle: cycle },
+            mode: 'payment',
+            redirect_url: `https://craftershorizon.pages.dev/confirm?plan=${planCode}&cycle=${billingCycle}`,
+            metadata: { user_id: user.id, user_email: user.email, plan_code: planCode, billing_cycle: billingCycle },
+            plan: {
+                company_id: 'biz_9YjNmWoJXjN4t7',
+                title: planTitle,
+                plan_type: 'renewal',
+                billing_period: billingCycles[billingCycle],
+                initial_price: price,
+                renewal_price: price,
+                currency: 'usd',
+                product: {
+                    external_identifier: `crafters_horizon_${planCode}`,
+                    title: `Crafters Horizon — ${planTitle}`,
+                },
+            },
         }),
     });
-    const result = await response.json().catch(() => null);
-    const purchaseUrl = result?.purchase_url;
-    if (!response.ok || typeof result?.id !== 'string' || typeof purchaseUrl !== 'string' || !/^https:\/\/(?:www\.)?whop\.com\//i.test(purchaseUrl))
-        return { error: json({ error: 'Could not create a Whop checkout.' }, 502) };
-    return { checkoutId: result.id, purchaseUrl };
+    const whopData = await whopRes.json().catch(() => null);
+    if (!whopRes.ok)
+        return { error: json({ error: whopData?.error?.message || 'Could not create Whop checkout session.', whopDetails: whopData }, 502) };
+    const purchaseUrl = whopData?.purchase_url;
+    if (typeof whopData?.id !== 'string' || typeof purchaseUrl !== 'string' || !/^https:\/\/(?:www\.)?whop\.com\//i.test(purchaseUrl))
+        return { error: json({ error: 'Could not create Whop checkout session.', whopDetails: whopData }, 502) };
+    return { checkoutId: whopData.id, purchaseUrl };
 }
 function decodeWebhookSecret(secret) {
     const value = secret.startsWith('whsec_') ? secret.slice(6) : secret;

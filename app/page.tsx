@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 import Image from 'next/image'
 import { isTauri } from '@tauri-apps/api/core'
@@ -207,11 +207,38 @@ function Finance({ t, plan, redirectToPlans, onAddExpense, transactions, categor
     {plan==='free' && <button onClick={redirectToPlans} className="tactile flex w-full items-center justify-between rounded-2xl border border-primary/15 bg-primary/10 p-4 text-left sm:p-5"><span className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-white text-primary shadow-sm"><Zap size={18}/></span><span><span className="block text-sm font-semibold">{t.unlockInsights}</span><span className="mt-1 block text-xs text-slate-500">{t.unlockSub}</span></span></span><span className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-primary">{t.fromPrice}<ArrowRight size={13} className="ml-1 inline"/></span></button>}
   </div>
 }
+async function renderPdfFirstPage(file: File): Promise<File> {
+  const pdfjs = await import('pdfjs-dist')
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString()
+  const loadingTask = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) })
+  const pdf = await loadingTask.promise
+  try {
+    if (!pdf.numPages) throw new Error()
+    const page = await pdf.getPage(1)
+    const baseViewport = page.getViewport({ scale: 1 })
+    const scale = Math.min(2, 1600 / Math.max(baseViewport.width, baseViewport.height))
+    const viewport = page.getViewport({ scale })
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.ceil(viewport.width)
+    canvas.height = Math.ceil(viewport.height)
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error()
+    await page.render({ canvas, canvasContext: context, viewport }).promise
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => value ? resolve(value) : reject(new Error()), 'image/jpeg', 0.88)
+    })
+    return new File([blob], file.name.replace(/\.pdf$/i, '.jpg'), { type: 'image/jpeg' })
+  } finally {
+    await loadingTask.destroy()
+  }
+}
+
 function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onSaved }: any) {
   const [selectedFile, setSelectedFile] = useState('')
   const [receipt, setReceipt] = useState<{ merchant: string; amount: number; currency: string; category: string; date: string } | null>(null)
   const [receiptCurrency, setReceiptCurrency] = useState<'USD' | 'CLP' | 'EUR' | 'MXN'>('USD')
   const [busy, setBusy] = useState(false)
+  const [isDragging, setIsDragging] = useState(false)
   const [message, setMessage] = useState('')
   const { mutate } = useSWRConfig()
   const labels = {
@@ -220,22 +247,24 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onS
     save: t.receiptSave, scanning: t.receiptScanning, saving: t.receiptSaving,
     fileError: t.receiptFileError,
   }
-  async function scanFile(file?: File) {
+  const scanFile = useCallback(async (file?: File) => {
     setMessage('')
     setReceipt(null)
-    if (!file) return
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5_000_000) {
+    if (!file || busy) return
+    if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.type) || file.size > 5_000_000) {
       setMessage(labels.fileError)
       return
     }
     setSelectedFile(file.name)
     setBusy(true)
     try {
+      const imageFile = file.type === 'application/pdf' ? await renderPdfFirstPage(file) : file
+      if (imageFile.size > 5_000_000) throw new Error(labels.fileError)
       const image = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader()
         reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error(labels.fileError))
         reader.onerror = () => reject(new Error(labels.fileError))
-        reader.readAsDataURL(file)
+        reader.readAsDataURL(imageFile)
       })
       const scannedReceipt = await financeApi.scanReceipt(token, image)
       setReceipt(scannedReceipt)
@@ -247,7 +276,18 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onS
       }
       setMessage(cause instanceof Error ? cause.message : labels.fileError)
     } finally { setBusy(false) }
-  }
+  }, [busy, labels.fileError, plan, redirectToPlans, token])
+  useEffect(() => {
+    const handlePaste = (event: ClipboardEvent) => {
+      const imageItem = Array.from(event.clipboardData?.items ?? []).find((item) => item.kind === 'file' && ['image/jpeg', 'image/png', 'image/webp'].includes(item.type))
+      const file = imageItem?.getAsFile()
+      if (!file) return
+      event.preventDefault()
+      void scanFile(new File([file], file.name || 'clipboard-image.png', { type: file.type }))
+    }
+    window.addEventListener('paste', handlePaste)
+    return () => window.removeEventListener('paste', handlePaste)
+  }, [scanFile])
   async function saveExpense(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -269,7 +309,25 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onS
     } finally { setBusy(false) }
   }
   return <section className="mx-auto max-w-3xl"><p className="mb-2 text-sm font-medium text-primary">{t.financeLabel}</p><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.receiptScanner}</h1><p className="mt-2 text-sm leading-6 text-slate-500">{t.scannerIntro}</p></div>{plan === 'free' && <button onClick={redirectToPlans} className="rounded-full bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary">{t.fromPrice}</button>}</div>
-    <div onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void scanFile(event.dataTransfer.files[0]) }} className="mt-7 rounded-3xl border-2 border-dashed border-primary/20 bg-white px-5 py-12 text-center sm:px-10"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-primary/5 text-primary"><ReceiptText size={25}/></div><h2 className="mt-5 text-lg font-semibold">{t.dropReceipt}</h2><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">{t.receiptSub}</p><input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="sr-only" aria-label={t.uploadReceipt} onChange={(event) => { void scanFile(event.currentTarget.files?.[0]); event.currentTarget.value = '' }}/><div className="mt-6 flex flex-wrap justify-center gap-3"><button disabled={busy} data-required-plans={JSON.stringify(requiredPlans)} onClick={() => plan === 'free' ? redirectToPlans() : inputRef.current?.click()} className="tactile flex h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white shadow-md shadow-primary/10 disabled:opacity-60"><FileUp size={16}/>{busy ? labels.scanning : labels.scan}</button>{selectedFile && <p className="w-full text-center text-xs text-slate-500">{selectedFile}</p>}</div>
+    <div
+      role="button"
+      tabIndex={busy ? -1 : 0}
+      aria-label={t.uploadReceipt}
+      aria-describedby="receipt-drop-help"
+      aria-disabled={busy}
+      onClick={() => { if (busy) return; if (plan === 'free') void redirectToPlans(); else inputRef.current?.click() }}
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (!busy) { if (plan === 'free') void redirectToPlans(); else inputRef.current?.click() } } }}
+      onDragEnter={(event) => { event.preventDefault(); setIsDragging(true) }}
+      onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setIsDragging(true) }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsDragging(false) }}
+      onDrop={(event) => { event.preventDefault(); setIsDragging(false); void scanFile(event.dataTransfer.files[0]) }}
+      className={`mt-7 cursor-pointer rounded-3xl border-2 border-dashed px-5 py-12 text-center transition-colors sm:px-10 ${isDragging ? 'border-primary bg-primary/5' : 'border-primary/20 bg-white hover:border-primary/40'} ${busy ? 'cursor-wait opacity-70' : 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2'}`}
+    >
+      <input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" className="sr-only" aria-label={t.uploadReceipt} tabIndex={-1} onClick={(event) => event.stopPropagation()} onChange={(event) => { void scanFile(event.currentTarget.files?.[0]); event.currentTarget.value = '' }}/>
+      <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-primary/5 text-primary"><ReceiptText size={25}/></div>
+      <h2 className="mt-5 text-lg font-semibold">{busy ? labels.scanning : t.dropReceipt}</h2>
+      <p id="receipt-drop-help" className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">{t.receiptDropHelp}</p>
+      {selectedFile && <p aria-live="polite" className="mt-4 text-xs font-medium text-slate-500">{selectedFile}</p>}
     </div>
     {message && <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{message}</p>}
     {receipt && <form onSubmit={saveExpense} className="mt-5 grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2"><p className="text-sm font-semibold sm:col-span-2">{t.receiptReview}</p><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.merchant}<input name="merchant" required maxLength={120} defaultValue={receipt.merchant} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<input name="category" required maxLength={60} defaultValue={receipt.category} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount}<input name="amount" type="number" required min="0.01" max="1000000000" step="0.01" defaultValue={receipt.amount} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.currency}<CustomDropdown name="currency" ariaLabel={labels.currency} value={receiptCurrency} onChange={(value) => setReceiptCurrency(value as typeof receiptCurrency)} options={['USD', 'CLP', 'EUR', 'MXN'].map((currency) => ({ value: currency, label: currency }))} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.date}<input name="date" type="date" required defaultValue={receipt.date} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><button disabled={busy} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2">{busy ? labels.saving : labels.save}</button></form>}

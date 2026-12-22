@@ -63,7 +63,7 @@ export class FinanceApiError extends Error {
   }
 }
 
-async function request<T>(path: string, token: string, method: 'GET' | 'POST' | 'DELETE', body?: unknown): Promise<T> {
+async function request<T>(path: string, token: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
     cache: 'no-store',
@@ -90,13 +90,19 @@ export const financeApi = {
   expenses: (token: string) => request<{ expenses: Expense[] }>('/api/expenses?limit=200', token, 'GET'),
   createExpense: (token: string, values: Omit<Expense, 'id' | 'occurred_at'> & { occurredAt: string }) =>
     request<Expense>('/api/expenses', token, 'POST', values),
+  updateExpense: (token: string, id: string, values: Omit<Expense, 'id' | 'occurred_at'> & { occurredAt: string }) =>
+    request<Expense>(`/api/expenses/${encodeURIComponent(id)}`, token, 'PUT', values),
   deleteExpense: (token: string, id: string) => request<{ ok: true }>(`/api/expenses/${encodeURIComponent(id)}`, token, 'DELETE'),
   subscriptions: (token: string) => request<{ subscriptions: Subscription[] }>('/api/subscriptions', token, 'GET'),
   createSubscription: (token: string, values: Omit<Subscription, 'id' | 'next_billing_at' | 'billing_cycle'> & { billingCycle: Subscription['billing_cycle']; nextBillingAt: string }) =>
     request<Subscription>('/api/subscriptions', token, 'POST', { ...values, amount: Number(values.amount) }),
+  updateSubscription: (token: string, id: string, values: Omit<Subscription, 'id' | 'next_billing_at' | 'billing_cycle'> & { billingCycle: Subscription['billing_cycle']; nextBillingAt: string }) =>
+    request<Subscription>(`/api/subscriptions/${encodeURIComponent(id)}`, token, 'PUT', { ...values, amount: Number(values.amount) }),
   deleteSubscription: (token: string, id: string) => request<{ ok: true }>(`/api/subscriptions/${encodeURIComponent(id)}`, token, 'DELETE'),
   budgets: (token: string) => request<{ budgets: Budget[] }>('/api/budgets', token, 'GET'),
   saveBudget: (token: string, values: Pick<Budget, 'category' | 'currency'> & { monthlyLimit: number }) =>
     request<Budget>('/api/budgets', token, 'POST', values),
+  updateBudget: (token: string, id: string, values: Pick<Budget, 'category' | 'currency'> & { monthlyLimit: number }) =>
+    request<Budget>(`/api/budgets/${encodeURIComponent(id)}`, token, 'PUT', values),
   deleteBudget: (token: string, id: string) => request<{ ok: true }>(`/api/budgets/${encodeURIComponent(id)}`, token, 'DELETE'),
 }

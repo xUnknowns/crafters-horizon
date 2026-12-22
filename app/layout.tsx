@@ -30,6 +30,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="bg-background">
       <body className={`${geist.variable} ${geistMono.variable} font-sans antialiased`}>
+        <script dangerouslySetInnerHTML={{ __html: `try { var p = JSON.parse(localStorage.getItem('ch_device_preferences') || '{}'); var t = p.theme === 'dark' || p.theme === 'default' ? p.theme : 'system'; document.documentElement.classList.toggle('dark', t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)); } catch (e) { document.documentElement.classList.toggle('dark', matchMedia('(prefers-color-scheme: dark)').matches); }` }} />
         {children}
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>

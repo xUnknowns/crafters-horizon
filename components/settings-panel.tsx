@@ -28,7 +28,7 @@ function readPreferences(): Preferences {
       language: saved.language === 'es' ? 'es' : 'en',
       currency: ['USD', 'CLP', 'EUR', 'MXN'].includes(saved.currency) ? saved.currency : 'USD',
       dateFormat: saved.dateFormat === 'DD/MM/YYYY' ? 'DD/MM/YYYY' : 'MM/DD/YYYY',
-      theme: saved.theme === 'dark' || saved.theme === 'system' ? saved.theme : 'default',
+      theme: saved.theme === 'dark' || saved.theme === 'default' ? saved.theme : 'system',
     }
   } catch {
     return { language: 'en', currency: 'USD', dateFormat: 'MM/DD/YYYY', theme: 'default' }
@@ -103,7 +103,7 @@ export function SettingsPanel({ locale, onLocaleChange, theme, onThemeChange, us
     <section className="rounded-2xl border border-border bg-card p-5 sm:p-6">
       <div className="flex items-center gap-2"><ShieldCheck size={17} className="text-primary"/><h2 className="text-sm font-semibold">{t.settingsAppearance}</h2></div>
       <div className="mt-3 divide-y divide-border">
-        <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsLanguage}</label><CustomDropdown ariaLabel={t.settingsLanguage} value={locale} onChange={(value) => update('language', value)} options={languageOptions} className={selector}/></div>
+        <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsLanguage}</label><CustomDropdown ariaLabel={t.settingsLanguage} value={locale} onChange={(value) => update('language', value)} options={languageOptions} className={selector} languageStyle languageHeading={locale === 'es' ? 'IDIOMA' : 'LANGUAGE'}/></div>
         <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.theme}</label><CustomDropdown ariaLabel={t.theme} value={theme} onChange={(value) => update('theme', value)} options={themeOptions} className={selector}/></div>
         <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsCurrency}</label><CustomDropdown ariaLabel={t.settingsCurrency} value={preferences.currency} onChange={(value) => update('currency', value as Preferences['currency'])} options={currencyOptions} className={selector}/></div>
         <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsDateFormat}</label><CustomDropdown ariaLabel={t.settingsDateFormat} value={preferences.dateFormat} onChange={(value) => update('dateFormat', value as Preferences['dateFormat'])} options={dateOptions} className={selector}/></div>

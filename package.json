@@ -5,7 +5,7 @@
   "packageManager": "pnpm@12.3.4",
   "scripts": {
     "dev": "next dev",
-    "build": "next build && rm -rf dist && cp -R out dist",
+    "build": "next build && rm -rf dist && cp -R out dist && mkdir -p dist/products dist/login dist/register && cp dist/index.html dist/products/index.html && cp dist/index.html dist/login/index.html && cp dist/index.html dist/register/index.html",
     "start": "next start"
   },
   "dependencies": {

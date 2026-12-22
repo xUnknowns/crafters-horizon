@@ -11,7 +11,9 @@ import { CustomDropdown } from '../components/custom-dropdown'
 import { AuthScreen } from '../components/auth-screen'
 import { SettingsPanel } from '../components/settings-panel'
 import { FinanceWorkspace } from '../components/finance-workspace'
-import { FinanceApiError, financeApi } from '../lib/finance-client'
+import { FinanceApiError, financeApi, toApiDate } from '../lib/finance-client'
+import { amountInUsd, currencies, formatConvertedMoney, type Currency } from '../lib/currency'
+import { useCurrencyRates } from '../lib/use-currency-rates'
 import { authApi, SESSION_KEY, USER_KEY, type UserProfile } from '../lib/auth-client'
 import en from '../src/locales/en.json'
 import es from '../src/locales/es.json'
@@ -38,6 +40,8 @@ export default function Page() {
   const [today, setToday] = useState<Date | null>(null)
   const [screen, setScreen] = useState<'dashboard' | 'finance' | 'receipt' | 'subscriptions' | 'budgets' | 'plans' | 'settings' | 'notifications'>('dashboard')
   const [plan, setPlan] = useState<Plan>('free')
+  const [currency, setCurrency] = useState<Currency>('USD')
+  const rates = useCurrencyRates()
   const [user, setUser] = useState<UserProfile | null>(null)
   const [authResolved, setAuthResolved] = useState(false)
   const [sessionToken, setSessionToken] = useState('')
@@ -56,6 +60,7 @@ export default function Page() {
       const saved = JSON.parse(window.localStorage.getItem('ch_device_preferences') || '{}')
       if (saved.language === 'en' || saved.language === 'es') setLocale(saved.language)
       if (saved.theme === 'default' || saved.theme === 'system' || saved.theme === 'dark') setTheme(saved.theme)
+      if (currencies.includes(saved.currency)) setCurrency(saved.currency)
     } catch { /* Ignore malformed device preferences. */ }
   }, [])
   useEffect(() => {
@@ -159,13 +164,13 @@ export default function Page() {
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
         <AnimatePresence mode="wait"><motion.div key={screen} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: .2 }} className="mx-auto max-w-[1440px] px-4 py-7 sm:px-7 sm:py-9 lg:px-10">
-          {screen === 'dashboard' && <Dashboard t={t} plan={plan} dateLabel={today ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(today) : ''} firstName={user?.first_name || ''} lastName={user?.last_name || ''} username={user?.username || ''} onFinance={chooseFinance} onScanner={openReceiptScanner} onPlans={() => navigate('plans')} />}
-          {screen === 'finance' && <FinanceWorkspace screen="finance" plan={plan} token={sessionToken} locale={locale} t={t} onUpgrade={() => void redirectToPlans()} />}
+          {screen === 'dashboard' && <Dashboard t={t} currency={currency} rates={rates} locale={locale} dateLabel={today ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(today) : ''} firstName={user?.first_name || ''} lastName={user?.last_name || ''} username={user?.username || ''} token={sessionToken} onFinance={chooseFinance} onScanner={openReceiptScanner} onPlans={() => navigate('plans')} />}
+          {screen === 'finance' && <FinanceWorkspace screen="finance" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'receipt' && <ReceiptScanner t={t} inputRef={inputRef} plan={plan} token={sessionToken} locale={locale} redirectToPlans={redirectToPlans} onSaved={() => navigate('finance')} />}
-          {screen === 'subscriptions' && <FinanceWorkspace screen="subscriptions" plan={plan} token={sessionToken} locale={locale} t={t} onUpgrade={() => void redirectToPlans()} />}
-          {screen === 'budgets' && <FinanceWorkspace screen="budgets" plan={plan} token={sessionToken} locale={locale} t={t} onUpgrade={() => void redirectToPlans()} />}
+          {screen === 'subscriptions' && <FinanceWorkspace screen="subscriptions" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
+          {screen === 'budgets' && <FinanceWorkspace screen="budgets" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'plans' && <Plans t={t} plan={plan} onExplorePlans={() => void redirectToPlans()} />}
-          {screen === 'settings' && user && <SettingsPanel locale={locale} onLocaleChange={changeLocale} theme={theme} onThemeChange={setTheme} user={user} token={sessionToken} onLogout={logout} />}
+          {screen === 'settings' && user && <SettingsPanel locale={locale} onLocaleChange={changeLocale} currency={currency} onCurrencyChange={setCurrency} theme={theme} onThemeChange={setTheme} user={user} token={sessionToken} onLogout={logout} />}
           {screen === 'notifications' && <NotificationsPanel t={t} />}
         </motion.div></AnimatePresence>
         </div>
@@ -174,12 +179,21 @@ export default function Page() {
   </div>
 }
 
-function Dashboard({ t, plan, dateLabel, firstName, lastName, username, onFinance, onScanner, onPlans }: { t: typeof en; plan: Plan; dateLabel: string; firstName: string; lastName: string; username: string; onFinance: () => void; onScanner: () => void; onPlans: () => void }) {
+function Dashboard({ t, currency, rates, locale, dateLabel, firstName, lastName, username, token, onFinance, onScanner, onPlans }: { t: typeof en; currency: Currency; rates: ReturnType<typeof useCurrencyRates>; locale: Locale; dateLabel: string; firstName: string; lastName: string; username: string; token: string; onFinance: () => void; onScanner: () => void; onPlans: () => void }) {
+  const { data: financeData } = useSWR(token ? ['finance-expenses', token] : null, ([, session]) => financeApi.expenses(session), { revalidateOnFocus: true, shouldRetryOnError: false })
+  const now = new Date()
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+  const monthSpend = (financeData?.expenses || []).filter((expense) => {
+    const occurredAt = new Date(expense.occurred_at)
+    return occurredAt >= monthStart && occurredAt < monthEnd
+  }).reduce((total, expense) => total + amountInUsd(expense.amount, expense.currency, rates), 0)
   return <div className="space-y-8"><div className="flex flex-col justify-between gap-5 md:flex-row md:items-end"><div><p className="mb-2 text-sm font-medium uppercase text-primary"><time>{dateLabel}</time></p><h1 className="text-balance text-3xl font-semibold tracking-[-.04em] text-slate-900 sm:text-4xl">{t.welcome}<span className="text-primary">{firstName} {lastName}.</span></h1><p className="mt-2 max-w-xl text-sm leading-6 text-slate-500">{t.welcomeSub} <span className="font-medium text-slate-600">@{username}</span></p></div><button onClick={onPlans} className="tactile flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 shadow-sm"><CreditCard size={16}/>{t.viewPlans}<ArrowRight size={15}/></button></div>
     <div className="relative overflow-hidden rounded-[26px] bg-[#0F1F3F] p-6 text-white shadow-xl shadow-primary/10 sm:p-8"><div className="relative z-10 flex flex-col justify-between gap-7 sm:flex-row sm:items-center"><div className="max-w-lg"><div className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-white/80"><Sparkles size={13}/>{t.horizonOverview}</div><h2 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">{t.horizonTitle}</h2><p className="mt-2 text-sm leading-6 text-white/75">{t.horizonSub}</p><button onClick={onFinance} className="tactile mt-6 flex h-11 items-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-slate-900 shadow-md">{t.openFinance}<ArrowRight size={16}/></button></div><div className="hidden h-36 w-56 items-end gap-2 rounded-2xl border border-white/10 bg-white/[.06] p-4 sm:flex"><div className="flex h-full flex-1 items-end gap-2">{[32,48,40,60,46,75,54,86,63,96].map((h,i)=><motion.div key={i} initial={{height:0}} animate={{height:`${h}%`}} transition={{duration:.5,delay:i*.045}} className={`flex-1 rounded-t-md ${i===9?'bg-[#00D9FF]':'bg-white/25'}`}/>)}</div><div className="absolute"/></div></div><div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full border border-white/10"/><div className="pointer-events-none absolute -right-5 -top-14 h-64 w-64 rounded-full border border-white/10"/></div>
+    <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 sm:px-6"><div><p className="text-xs font-medium text-slate-500">{t.totalSpent}</p><p className="mt-1 text-xs text-slate-400">{t.thisMonth}</p></div><p aria-live="polite" className="text-xl font-semibold tracking-tight">{financeData ? formatConvertedMoney(monthSpend, 'USD', currency, rates, locale) : t.financeLoading}</p></section>
     <div className="flex items-end justify-between"><div><h2 className="text-lg font-semibold tracking-tight">{t.yourWorkspaces}</h2><p className="mt-1 text-sm text-slate-500">{t.workspaceSub}</p></div><span className="hidden text-xs text-slate-400 sm:block">{t.oneAvailable}</span></div>
     <div className="grid gap-4 xl:grid-cols-3"><ModuleCard title={t.finance} description={t.financeDesc} icon={<Wallet size={20}/>} accent="blue" active label={t.active} openText={t.openWorkspace} onClick={onFinance} /><ModuleCard title={t.study} description={t.studyDesc} icon={<Grid2X2 size={20}/>} disabled label={t.soon}/><ModuleCard title={t.creator} description={t.creatorDesc} icon={<Sparkles size={20}/>} disabled label={t.soon}/></div>
-    <div className="grid gap-4 lg:grid-cols-2"><div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><div><p className="text-sm font-semibold">{t.quickStart}</p><p className="mt-1 text-xs text-slate-500">{t.quickStartSub}</p></div><Zap size={18} className="text-primary"/></div><div className="mt-5 flex flex-wrap gap-2"><button data-required-plans={JSON.stringify(requiredPlans)} onClick={onScanner} className="quick-chip"><Plus size={15}/>{t.addExpense}{plan === 'free' && <span className="ml-1 text-[10px] text-primary">{t.fromPrice}</span>}</button><button data-required-plans={JSON.stringify(requiredPlans)} onClick={onScanner} className="quick-chip"><FileUp size={15}/>{t.scanReceipt}</button><button onClick={onPlans} className="quick-chip"><CreditCard size={15}/>{t.managePlan}</button></div></div><div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><div><p className="text-sm font-semibold">{t.planStatus}</p><p className="mt-1 text-xs text-slate-500">{t.planSub}</p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-700">{t.active}</span></div><div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4"><div><p className="text-sm font-semibold">{t.financeMonthlyPlan}</p><p className="mt-1 text-xs text-slate-500">{t.renews}</p></div><button onClick={onPlans} className="text-xs font-semibold text-primary">{t.manage}<ArrowRight size={13} className="ml-1 inline"/></button></div></div></div>
+    <div className="grid gap-4 lg:grid-cols-2"><div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><div><p className="text-sm font-semibold">{t.quickStart}</p><p className="mt-1 text-xs text-slate-500">{t.quickStartSub}</p></div><Zap size={18} className="text-primary"/></div><div className="mt-5 flex flex-wrap gap-2"><button onClick={onFinance} className="quick-chip"><Plus size={15}/>{t.addExpense}</button><button data-required-plans={JSON.stringify(requiredPlans)} onClick={onScanner} className="quick-chip"><FileUp size={15}/>{t.scanReceipt}</button><button onClick={onPlans} className="quick-chip"><CreditCard size={15}/>{t.managePlan}</button></div></div><div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><div><p className="text-sm font-semibold">{t.planStatus}</p><p className="mt-1 text-xs text-slate-500">{t.planSub}</p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-700">{t.active}</span></div><div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4"><div><p className="text-sm font-semibold">{t.financeMonthlyPlan}</p><p className="mt-1 text-xs text-slate-500">{t.renews}</p></div><button onClick={onPlans} className="text-xs font-semibold text-primary">{t.manage}<ArrowRight size={13} className="ml-1 inline"/></button></div></div></div>
   </div>
 }
 function ModuleCard({ title, description, icon, active, disabled, label, onClick, accent, openText }: { title: string; description: string; icon: React.ReactNode; active?: boolean; disabled?: boolean; label?: string; onClick?: () => void; accent?: string; openText?: string }) { return <button onClick={onClick} disabled={disabled} className={`group relative flex min-h-[210px] flex-col rounded-2xl border p-5 text-left transition-all duration-200 sm:p-6 ${active?'tactile border-primary/20 bg-white shadow-sm hover:border-primary/40 hover:shadow-lg hover:shadow-primary/10':'border-slate-200 bg-white/70 opacity-75'} ${disabled?'cursor-not-allowed':''}`}><div className="flex items-start justify-between"><div className={`grid h-11 w-11 place-items-center rounded-xl ${active?'bg-primary/5 text-primary':'bg-slate-100 text-slate-500'}`}>{icon}</div>{disabled ? <span className="flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-500"><LockKeyhole size={11}/>{label}</span> : <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-700">{label}</span>}</div><div className="mt-6"><h3 className="font-semibold tracking-tight">{title}</h3><p className="mt-1.5 max-w-xs text-sm leading-5 text-slate-500">{description}</p></div>{active && <div className="mt-auto flex items-center gap-1.5 pt-5 text-xs font-semibold text-primary">{onClick && <>{openText}<ArrowRight size={14} className="transition-transform group-hover:translate-x-1"/></>}</div>}</button> }
@@ -245,7 +259,7 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onS
         category: String(form.get('category') || '').trim(),
         amount: Number(form.get('amount')),
         currency: String(form.get('currency') || 'USD') as 'USD' | 'CLP' | 'EUR' | 'MXN',
-        occurredAt: new Date(`${String(form.get('date'))}T12:00:00`).toISOString(),
+        occurredAt: toApiDate(String(form.get('date') || '')),
       })
       await mutate(['finance-expenses', token])
       onSaved()

@@ -6,7 +6,7 @@ import Image from 'next/image'
 import { isTauri } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BellOff, CircleHelp, CreditCard, FileUp, Filter, Globe2, Grid2X2, LayoutDashboard, LockKeyhole, Menu, MoreHorizontal, Plus, ReceiptText, Repeat2, Search, Settings, ShieldCheck, Sparkles, Wallet, Wifi, Zap, ChartNoAxesCombined } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BellOff, ChevronLeft, ChevronRight, CircleHelp, CreditCard, FileUp, Filter, Globe2, Grid2X2, LayoutDashboard, LockKeyhole, MoreHorizontal, Plus, ReceiptText, Repeat2, Search, Settings, ShieldCheck, Sparkles, Wallet, Wifi, Zap, ChartNoAxesCombined } from 'lucide-react'
 import { CustomDropdown } from '../components/custom-dropdown'
 import { AuthScreen } from '../components/auth-screen'
 import { SettingsPanel } from '../components/settings-panel'
@@ -42,7 +42,7 @@ export default function Page() {
   const [authResolved, setAuthResolved] = useState(false)
   const [sessionToken, setSessionToken] = useState('')
   const [showSplash, setShowSplash] = useState(true)
-  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const t = translations[locale]
   const languageOptions: { value: Locale; label: string }[] = [
@@ -101,7 +101,7 @@ export default function Page() {
     setSessionToken(''); setUser(null); setPlan('free'); setScreen('dashboard')
   }
   if (!showSplash && (!authResolved || !user)) return authResolved ? <AuthScreen locale={locale} onAuthenticated={acceptAuthentication} /> : <main className="grid min-h-screen place-items-center bg-background"><Image src="/crafters-horizon-color.svg" alt="Crafters Horizon" width={72} height={72} className="size-18 animate-pulse object-contain"/></main>
-  const navigate = (next: typeof screen) => { setScreen(next); setSidebarOpen(false) }
+  const navigate = (next: typeof screen) => setScreen(next)
   const changeLocale = (next: Locale) => {
     setLocale(next)
     try {
@@ -124,14 +124,13 @@ export default function Page() {
   const openReceiptScanner = () => { if (plan === 'free') { void redirectToPlans(); return }; navigate('receipt') }
   const financeWorkspace = screen === 'finance' || screen === 'receipt' || screen === 'subscriptions' || screen === 'budgets' || screen === 'notifications'
 
-  return <main className="min-h-screen bg-background text-foreground">
+  return <div className="h-screen overflow-hidden bg-background text-foreground">
     <AnimatePresence>{showSplash && <motion.div key="splash" initial={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .35 }} className="fixed inset-0 z-[80] flex flex-col items-center justify-center bg-white">
       <motion.div initial={{ scale: .84, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: .55, ease: 'easeOut' }} className="flex flex-col items-center gap-3"><Image src="/crafters-horizon-color.svg" alt="Crafters Horizon" width={180} height={180} priority className="size-40 object-contain"/><p className="text-xs tracking-wide text-slate-400">{t.companyCaption}</p></motion.div>
       <div className="mt-10 h-1 w-40 overflow-hidden rounded-full bg-slate-100"><motion.div initial={{ width: '4%' }} animate={{ width: '100%' }} transition={{ duration: 1.55, ease: 'easeInOut' }} className="h-full rounded-full bg-primary"/></div>
     </motion.div>}</AnimatePresence>
-    <div className="flex min-h-screen">
-      <AnimatePresence>{sidebarOpen && <motion.button aria-label={t.closeNavigation} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-30 bg-slate-900/20 md:hidden"/>}</AnimatePresence>
-      <aside className={`fixed inset-y-0 left-0 z-40 flex w-[260px] flex-col overflow-y-auto border-r border-slate-200/80 bg-white px-4 py-4 transition-transform md:sticky md:top-0 md:bottom-auto md:h-screen md:shrink-0 md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+    <div className="flex h-full min-h-0">
+      <aside id="app-sidebar" aria-hidden={sidebarCollapsed} inert={sidebarCollapsed} className={`flex h-full min-w-0 shrink-0 flex-col overflow-x-hidden overflow-y-auto border-r border-slate-200/80 bg-white px-4 py-4 transition-[width] duration-300 ease-in-out dark:border-zinc-800 ${sidebarCollapsed ? 'w-0 border-r-0 px-0 py-0' : 'w-[260px]'}`}>
         <button onClick={() => navigate('dashboard')} className="flex items-center gap-3 rounded-xl px-2 pb-5 text-left transition hover:opacity-80"><Image src="/crafters-horizon-color.svg" alt="Crafters Horizon" width={54} height={54} priority className="size-[54px] shrink-0 object-contain"/><div><div className="font-semibold tracking-tight">Crafters Horizon</div><div className="text-[10px] font-medium uppercase tracking-[.12em] text-slate-400">{t.brandTagline}</div></div></button>
         {financeWorkspace ? <button onClick={() => navigate('dashboard')} className="mb-5 flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/20 hover:shadow-md active:scale-[.97]"><ArrowLeft size={16}/>{t.back}</button> : <div className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[.15em] text-slate-400">{t.workspace}</div>}
         <nav className="flex flex-col gap-1" aria-label={t.mainNavigation}>
@@ -153,11 +152,12 @@ export default function Page() {
         <div className="mt-4 rounded-2xl border border-primary/15 bg-primary/5 p-3"><div className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck size={16} className="text-primary"/>{t.yourData}</div><p className="mt-1 text-xs leading-5 text-slate-500">{t.dataNote}</p><button onClick={() => navigate('settings')} className="mt-2 text-xs font-semibold text-primary">{t.learnMore}<ArrowRight size={13} className="ml-1 inline"/></button></div>
         <div className="mt-3 flex items-center gap-3 rounded-xl px-2 py-2"><div className="grid h-9 w-9 place-items-center rounded-full bg-primary/10 text-xs font-bold uppercase text-primary">{`${user?.first_name?.[0] || ''}${user?.last_name?.[0] || ''}`}</div><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{user?.first_name} {user?.last_name}</p><p className="truncate text-xs text-slate-400">@{user?.username}</p></div><button onClick={() => navigate('settings')} aria-label={t.settings} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><MoreHorizontal size={17}/></button></div>
       </aside>
-      <section className="min-w-0 flex-1">
-        <header className="sticky top-0 z-20 flex h-[72px] items-center justify-between border-b border-border bg-background/90 px-4 backdrop-blur-md sm:px-7 lg:px-9">
-          <div className="flex items-center gap-3"><button aria-label={t.openNavigation} onClick={() => setSidebarOpen(true)} className="grid size-11 place-items-center rounded-xl hover:bg-slate-100 md:hidden"><Menu size={19}/></button><div className="hidden items-center gap-2 text-xs text-slate-400 sm:flex"><span>Crafters Horizon</span><span>/</span><span className="font-medium text-slate-700">{screen === 'finance' ? t.overview : screen === 'receipt' ? t.receiptScanner : screen === 'subscriptions' ? t.subscriptions : screen === 'budgets' ? t.budgetsAnalytics : screen === 'dashboard' ? t.dashboard : screen === 'plans' ? t.plans : screen === 'notifications' ? t.notifications : t.settings}</span></div><div className="sm:hidden text-sm font-semibold">{screen === 'finance' ? t.overview : screen === 'receipt' ? t.receiptScanner : screen === 'subscriptions' ? t.subscriptions : screen === 'budgets' ? t.budgetsAnalytics : screen === 'notifications' ? t.notifications : t.dashboard}</div></div>
+      <main className="flex h-full min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex h-[72px] shrink-0 items-center justify-between border-b border-border bg-background/90 px-4 text-foreground backdrop-blur-md sm:px-7 lg:px-9">
+          <div className="flex items-center gap-3"><button aria-label={sidebarCollapsed ? t.openNavigation : t.closeNavigation} aria-expanded={!sidebarCollapsed} aria-controls="app-sidebar" title={sidebarCollapsed ? t.openNavigation : t.closeNavigation} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><span className="sr-only">{sidebarCollapsed ? t.openNavigation : t.closeNavigation}</span>{sidebarCollapsed ? <ChevronRight size={16}/> : <ChevronLeft size={16}/>}</button><div className="hidden items-center gap-2 text-xs text-slate-400 sm:flex"><span>Crafters Horizon</span><span>/</span><span className="font-medium text-slate-700">{screen === 'finance' ? t.overview : screen === 'receipt' ? t.receiptScanner : screen === 'subscriptions' ? t.subscriptions : screen === 'budgets' ? t.budgetsAnalytics : screen === 'dashboard' ? t.dashboard : screen === 'plans' ? t.plans : screen === 'notifications' ? t.notifications : t.settings}</span></div><div className="sm:hidden text-sm font-semibold">{screen === 'finance' ? t.overview : screen === 'receipt' ? t.receiptScanner : screen === 'subscriptions' ? t.subscriptions : screen === 'budgets' ? t.budgetsAnalytics : screen === 'notifications' ? t.notifications : t.dashboard}</div></div>
           <div className="flex items-center gap-2 sm:gap-3"><button onClick={() => navigate('notifications')} aria-label={t.notifications} className="rounded-xl p-2.5 text-slate-500 transition hover:bg-slate-100"><Bell size={18}/></button><div className="mx-1 h-7 border-l border-slate-200"/><CustomDropdown ariaLabel={t.settingsLanguage} value={locale} onChange={changeLocale} options={languageOptions} triggerClassName="min-h-9 px-2 text-xs" align="end" languageStyle languageHeading={locale === 'es' ? 'IDIOMA' : 'LANGUAGE'} /><button onClick={() => navigate('settings')} aria-label={`${user?.first_name} ${user?.last_name} (@${user?.username}), ${t.settings}`} className="hidden h-9 w-9 items-center justify-center rounded-full bg-primary/10 text-xs font-bold uppercase text-primary sm:flex">{`${user?.first_name?.[0] || ''}${user?.last_name?.[0] || ''}`}</button></div>
         </header>
+        <div className="min-h-0 flex-1 overflow-y-auto">
         <AnimatePresence mode="wait"><motion.div key={screen} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: .2 }} className="mx-auto max-w-[1440px] px-4 py-7 sm:px-7 sm:py-9 lg:px-10">
           {screen === 'dashboard' && <Dashboard t={t} plan={plan} dateLabel={today ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(today) : ''} firstName={user?.first_name || ''} lastName={user?.last_name || ''} username={user?.username || ''} onFinance={chooseFinance} onScanner={openReceiptScanner} onPlans={() => navigate('plans')} />}
           {screen === 'finance' && <FinanceWorkspace screen="finance" plan={plan} token={sessionToken} locale={locale} t={t} onUpgrade={() => void redirectToPlans()} />}
@@ -168,9 +168,10 @@ export default function Page() {
           {screen === 'settings' && user && <SettingsPanel locale={locale} onLocaleChange={changeLocale} theme={theme} onThemeChange={setTheme} user={user} token={sessionToken} onLogout={logout} />}
           {screen === 'notifications' && <NotificationsPanel t={t} />}
         </motion.div></AnimatePresence>
-      </section>
+        </div>
+      </main>
     </div>
-  </main>
+  </div>
 }
 
 function Dashboard({ t, plan, dateLabel, firstName, lastName, username, onFinance, onScanner, onPlans }: { t: typeof en; plan: Plan; dateLabel: string; firstName: string; lastName: string; username: string; onFinance: () => void; onScanner: () => void; onPlans: () => void }) {

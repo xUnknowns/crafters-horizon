@@ -11,18 +11,19 @@ export interface Env {
 }
 
 type Plan = 'free' | 'finance_weekly' | 'finance_monthly' | 'finance_quarterly' | 'finance_annual'
+type PlanRule = { finance: boolean; maxExpenses: number; maxSubscriptions: number; allowAiScan: boolean }
 type UserRow = { id: string; username: string; first_name: string; last_name: string; email: string; active_plan: Plan; password_hash: string; password_salt: string }
 type PublicUser = Pick<UserRow, 'id' | 'username' | 'first_name' | 'last_name' | 'email' | 'active_plan'>
 type Session = { token: string; user_id: string; expires_at: string }
 type Authenticated = { user: UserRow; token: string }
 
 // Keep these plan rules authoritative for every finance route.
-const planRules: Record<Plan, { finance: boolean; maxExpenses: number }> = {
-  free: { finance: false, maxExpenses: 0 },
-  finance_weekly: { finance: true, maxExpenses: 500 },
-  finance_monthly: { finance: true, maxExpenses: 5000 },
-  finance_quarterly: { finance: true, maxExpenses: 15000 },
-  finance_annual: { finance: true, maxExpenses: 60000 },
+const planRules: Record<Plan, PlanRule> = {
+  free: { finance: true, maxExpenses: 15, maxSubscriptions: 2, allowAiScan: false },
+  finance_weekly: { finance: true, maxExpenses: 500, maxSubscriptions: 50, allowAiScan: true },
+  finance_monthly: { finance: true, maxExpenses: 5000, maxSubscriptions: 250, allowAiScan: true },
+  finance_quarterly: { finance: true, maxExpenses: 15000, maxSubscriptions: 500, allowAiScan: true },
+  finance_annual: { finance: true, maxExpenses: 60000, maxSubscriptions: 1000, allowAiScan: true },
 }
 const allowedPlans = Object.keys(planRules) as Plan[]
 const allowedCurrencies = ['USD', 'CLP', 'EUR', 'MXN'] as const
@@ -190,10 +191,12 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const rule = planRules[auth.user.active_plan]
       const count = await db.prepare("SELECT COUNT(*) AS count FROM expenses WHERE user_id = ? AND created_at >= strftime('%Y-%m-01T00:00:00Z', 'now')").bind(auth.user.id).first<{ count: number }>()
       if (!validText(merchant, 1, 120) || !validText(category, 1, 60) || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000 || !allowedCurrencies.includes(currency as typeof allowedCurrencies[number]) || !validDate(occurredAt)) return json({ error: 'Invalid expense details.' }, 400)
-      if ((count?.count || 0) >= rule.maxExpenses) return json({ error: 'Monthly expense limit reached.' }, 429)
+      if ((count?.count || 0) >= rule.maxExpenses) return json({ error: 'Monthly expense limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429)
       const id = randomId(18)
-      await db.prepare('INSERT INTO expenses (id, user_id, merchant, category, amount, currency, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, auth.user.id, merchant, category, amount, currency, new Date(occurredAt).toISOString()).run()
-      return json({ id, merchant, category, amount, currency, occurred_at: new Date(occurredAt).toISOString() }, 201)
+      const normalizedDate = new Date(occurredAt).toISOString()
+      const inserted = await db.prepare("INSERT INTO expenses (id, user_id, merchant, category, amount, currency, occurred_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM expenses WHERE user_id = ? AND created_at >= strftime('%Y-%m-01T00:00:00Z', 'now')) < ?").bind(id, auth.user.id, merchant, category, amount, currency, normalizedDate, auth.user.id, rule.maxExpenses).run()
+      if (!inserted.meta.changes) return json({ error: 'Monthly expense limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429)
+      return json({ id, merchant, category, amount, currency, occurred_at: normalizedDate }, 201)
     }
     if (method === 'DELETE' && path.startsWith('/api/expenses/')) {
       const id = path.slice('/api/expenses/'.length)
@@ -218,15 +221,43 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const billingCycle = body?.billingCycle
       const nextBillingAt = body?.nextBillingAt
       if (!validText(name, 1, 120) || !validText(category, 1, 60) || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000 || !allowedCurrencies.includes(currency as typeof allowedCurrencies[number]) || !['weekly','monthly','quarterly','annual'].includes(String(billingCycle)) || !validDate(nextBillingAt)) return json({ error: 'Invalid subscription details.' }, 400)
+      const rule = planRules[auth.user.active_plan]
       const id = randomId(18)
-      await db.prepare('INSERT INTO subscriptions (id, user_id, name, category, amount, currency, billing_cycle, next_billing_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, auth.user.id, name, category, amount, currency, billingCycle, new Date(nextBillingAt).toISOString()).run()
-      return json({ id, name, category, amount, currency, billing_cycle: billingCycle, next_billing_at: new Date(nextBillingAt).toISOString() }, 201)
+      const normalizedDate = new Date(nextBillingAt).toISOString()
+      const inserted = await db.prepare('INSERT INTO subscriptions (id, user_id, name, category, amount, currency, billing_cycle, next_billing_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM subscriptions WHERE user_id = ?) < ?').bind(id, auth.user.id, name, category, amount, currency, billingCycle, normalizedDate, auth.user.id, rule.maxSubscriptions).run()
+      if (!inserted.meta.changes) return json({ error: 'Subscription limit reached.', upgradeRequired: auth.user.active_plan === 'free' }, 429)
+      return json({ id, name, category, amount, currency, billing_cycle: billingCycle, next_billing_at: normalizedDate }, 201)
     }
     if (method === 'DELETE' && path.startsWith('/api/subscriptions/')) {
       const id = path.slice('/api/subscriptions/'.length)
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return json({ error: 'Invalid subscription id.' }, 400)
       const result = await db.prepare('DELETE FROM subscriptions WHERE id = ? AND user_id = ?').bind(id, auth.user.id).run()
       return result.meta.changes ? json({ ok: true }) : json({ error: 'Subscription not found.' }, 404)
+    }
+  }
+  if (path === '/api/budgets' || path.startsWith('/api/budgets/')) {
+    const blocked = requirePlan(auth.user)
+    if (blocked) return blocked
+    if (method === 'GET' && path === '/api/budgets') {
+      const result = await db.prepare('SELECT id, category, monthly_limit, currency FROM budgets WHERE user_id = ? ORDER BY category ASC').bind(auth.user.id).all()
+      return json({ budgets: result.results })
+    }
+    if (method === 'POST' && path === '/api/budgets') {
+      const body = await readBody(request)
+      const category = typeof body?.category === 'string' ? body.category.trim() : ''
+      const monthlyLimit = Number(body?.monthlyLimit)
+      const currency = body?.currency
+      if (!validText(category, 1, 60) || !Number.isFinite(monthlyLimit) || monthlyLimit <= 0 || monthlyLimit > 1_000_000_000 || !allowedCurrencies.includes(currency as typeof allowedCurrencies[number])) return json({ error: 'Invalid monthly budget.' }, 400)
+      const id = randomId(18)
+      await db.prepare('INSERT INTO budgets (id, user_id, category, monthly_limit, currency) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, category) DO UPDATE SET monthly_limit = excluded.monthly_limit, currency = excluded.currency, updated_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\', \'now\')').bind(id, auth.user.id, category, monthlyLimit, currency).run()
+      const budget = await db.prepare('SELECT id, category, monthly_limit, currency FROM budgets WHERE user_id = ? AND category = ?').bind(auth.user.id, category).first()
+      return json(budget, 200)
+    }
+    if (method === 'DELETE' && path.startsWith('/api/budgets/')) {
+      const id = path.slice('/api/budgets/'.length)
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return json({ error: 'Invalid budget id.' }, 400)
+      const result = await db.prepare('DELETE FROM budgets WHERE id = ? AND user_id = ?').bind(id, auth.user.id).run()
+      return result.meta.changes ? json({ ok: true }) : json({ error: 'Budget not found.' }, 404)
     }
   }
   return json({ error: 'Not found.' }, 404)

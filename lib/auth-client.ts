@@ -2,7 +2,6 @@ import type { PlanLimits } from '../src/config/planRules'
 
 export const API_BASE_URL = 'https://craftershorizon.ripdeath56.workers.dev'
 export const SESSION_KEY = 'ch_session_token'
-export const USER_KEY = 'ch_user_profile'
 
 export type UserProfile = {
   id: string
@@ -47,5 +46,5 @@ export const authApi = {
   cancelPlan: (token: string) => request<{ ok: true }>('/api/subscription/plan/cancel', {}, token),
   renewPlan: (token: string) => request<{ checkoutId: string; purchaseUrl: string }>('/api/subscription/plan/renew', {}, token),
   clearPlan: (token: string) => request<{ ok: true }>('/api/subscription/plan', undefined, token, 'DELETE'),
-  billingHistory: (token: string) => request<{ invoices: { plan_name: string; amount: number; purchased_at: string; renews_at: string | null; billing_cycle: string }[] }>('/api/billing/history', undefined, token),
+  billingHistory: (token: string) => request<{ invoices: { plan_name: string; amount: number | string; purchased_at: string; renews_at: string | null; billing_cycle: string }[] }>('/api/billing/history', undefined, token),
 }

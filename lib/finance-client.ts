@@ -28,7 +28,9 @@ export type Budget = {
 export type ScannedReceipt = {
   merchant: string
   amount: number
-  currency: Currency
+  currency: 'USD'
+  originalAmount: number
+  detectedCurrency: Currency
   category: string
   date: string
 }

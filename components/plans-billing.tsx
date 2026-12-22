@@ -4,26 +4,25 @@ import { useState } from 'react'
 import useSWR from 'swr'
 import { ArrowRight, Check, CircleAlert, RefreshCw, X } from 'lucide-react'
 import { authApi, type AuthSnapshot } from '../lib/auth-client'
-import { planRules, normalizePlan, type Plan } from '../src/config/planRules'
+import { planRules, normalizePlan } from '../src/config/planRules'
 import en from '../src/locales/en.json'
 
 type Props = {
   t: typeof en
-  plan: Plan
   token: string
   locale: 'en' | 'es'
-  initialSnapshot: AuthSnapshot | null
+  refreshVersion: number
   onExplorePlans: () => void
   onSnapshotChange: (snapshot: AuthSnapshot) => void
   onOpenCheckout: (url: string) => Promise<void>
 }
 
-export function PlansBilling({ t, plan, token, locale, initialSnapshot, onExplorePlans, onSnapshotChange, onOpenCheckout }: Props) {
-  const { data, error, isLoading, mutate } = useSWR(token ? ['plan-usage', token] : null, ([, session]) => authApi.me(session), { fallbackData: initialSnapshot ?? undefined, revalidateOnFocus: true, shouldRetryOnError: false })
+export function PlansBilling({ t, token, locale, refreshVersion, onExplorePlans, onSnapshotChange, onOpenCheckout }: Props) {
+  const { data, error, isLoading, mutate } = useSWR(token ? ['plan-usage', token, refreshVersion] : null, ([, session]) => authApi.me(session), { revalidateOnMount: true, revalidateOnFocus: true, shouldRetryOnError: false, onSuccess: onSnapshotChange })
   const { data: billing, error: billingError, isLoading: billingLoading, mutate: refreshBilling } = useSWR(token ? ['billing-history', token] : null, ([, session]) => authApi.billingHistory(session), { revalidateOnFocus: true, shouldRetryOnError: false })
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
-  const currentPlan = normalizePlan(data?.user.active_plan ?? plan)
+  const currentPlan = data ? normalizePlan(data.user.active_plan) : 'free'
   const rule = planRules[currentPlan]
   const profile = data?.user
   const usage = data?.usage
@@ -80,7 +79,7 @@ export function PlansBilling({ t, plan, token, locale, initialSnapshot, onExplor
     <h1 className="text-balance text-3xl font-semibold tracking-[-.04em]">{t.plansBilling}</h1>
     <p className="mt-2 text-sm leading-6 text-muted-foreground">{t.plansSub}</p>
     <div className="mt-7 grid gap-4 md:grid-cols-2">
-      <section className="rounded-2xl border border-primary/20 bg-card p-6 shadow-sm" aria-labelledby="current-plan-title">
+      {data ? <section className="rounded-2xl border border-primary/20 bg-card p-6 shadow-sm" aria-labelledby="current-plan-title">
         <span className="rounded-full bg-primary/5 px-2.5 py-1 text-xs font-semibold text-primary">{t.currentPlan}</span>
         <h2 id="current-plan-title" className="mt-4 text-xl font-semibold">{rule.name}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{rule.priceLabel}{rule.billingPeriod === 'no charge' ? '' : ` / ${rule.billingPeriod}`}</p>
@@ -106,7 +105,11 @@ export function PlansBilling({ t, plan, token, locale, initialSnapshot, onExplor
           {canClear && <button disabled={busy} onClick={() => void runAction(() => authApi.clearPlan(token))} className="flex h-10 items-center gap-2 rounded-xl border border-border px-3 text-sm font-medium disabled:opacity-60">{locale === 'es' ? 'Eliminar plan' : 'Clear plan'}</button>}
         </div>
         {actionError && <p role="alert" className="mt-3 text-sm text-destructive">{actionError}</p>}
-      </section>
+      </section> : <section className="rounded-2xl border border-border bg-card p-6" aria-live="polite">
+        <h2 className="font-semibold">{t.currentPlan}</h2>
+        {error ? <p role="alert" className="mt-3 text-sm text-destructive">{locale === 'es' ? 'No se pudo consultar el plan actual desde tu cuenta.' : 'Could not load your current plan from your account.'}</p> : <p role="status" className="mt-3 text-sm text-muted-foreground">{isLoading ? (locale === 'es' ? 'Consultando tu plan actual…' : 'Loading your current plan…') : (locale === 'es' ? 'El plan aparecerá cuando se complete la consulta.' : 'Your plan will appear when the account refresh completes.')}</p>}
+        <button type="button" onClick={() => void mutate()} className="mt-4 rounded-xl border border-border px-3 py-2 text-sm font-medium">{locale === 'es' ? 'Reintentar' : 'Retry'}</button>
+      </section>}
       <section className="flex flex-col justify-between rounded-2xl border border-border bg-card p-6">
         <div><div className="grid size-10 place-items-center rounded-xl bg-primary/5 text-primary"><Check aria-hidden="true" size={18}/></div><h2 className="mt-4 text-lg font-semibold">{t.moreHorizon}</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">{t.moreHorizonSub}</p></div>
         <button onClick={onExplorePlans} className="tactile mt-6 flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm">{t.explorePlans}<ArrowRight aria-hidden="true" size={15}/></button>
@@ -117,7 +120,7 @@ export function PlansBilling({ t, plan, token, locale, initialSnapshot, onExplor
       {billingLoading && <p role="status" className="mt-3 text-sm text-muted-foreground">{locale === 'es' ? 'Cargando historial…' : 'Loading billing history…'}</p>}
       {billingError && <p role="alert" className="mt-3 text-sm text-destructive">{locale === 'es' ? 'No se pudo cargar el historial de facturación.' : 'Could not load billing history.'}</p>}
       {!billingLoading && !billingError && (!billing?.invoices.length) && <p className="mt-1 text-sm text-muted-foreground">{t.noBilling}</p>}
-      {Boolean(billing?.invoices.length) && <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[540px] text-left text-sm"><thead className="border-b border-border text-muted-foreground"><tr><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Plan' : 'Plan'}</th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Importe' : 'Amount'}</th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Fecha de compra' : 'Purchased'}</th><th className="py-3 font-medium">{locale === 'es' ? 'Renovación' : 'Renews'}</th></tr></thead><tbody>{billing?.invoices.map((invoice) => <tr key={`${invoice.purchased_at}-${invoice.plan_name}`} className="border-b border-border last:border-0"><td className="py-3 pr-4">{invoice.plan_name} <span className="text-xs text-muted-foreground">· {invoice.billing_cycle}</span></td><td className="py-3 pr-4 tabular-nums">${invoice.amount.toFixed(2)} USD</td><td className="py-3 pr-4">{new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { dateStyle: 'medium' }).format(new Date(invoice.purchased_at))}</td><td className="py-3">{invoice.renews_at ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { dateStyle: 'medium' }).format(new Date(invoice.renews_at)) : '—'}</td></tr>)}</tbody></table></div>}
+      {Boolean(billing?.invoices.length) && <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[540px] text-left text-sm"><thead className="border-b border-border text-muted-foreground"><tr><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Plan' : 'Plan'}</th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Importe' : 'Amount'}</th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Fecha de compra' : 'Purchased'}</th><th className="py-3 font-medium">{locale === 'es' ? 'Renovación' : 'Renews'}</th></tr></thead><tbody>{billing?.invoices.map((invoice) => <tr key={`${invoice.purchased_at}-${invoice.plan_name}`} className="border-b border-border last:border-0"><td className="py-3 pr-4">{invoice.plan_name} <span className="text-xs text-muted-foreground">· {invoice.billing_cycle}</span></td><td className="py-3 pr-4 tabular-nums">{typeof invoice.amount === 'number' ? `$${invoice.amount.toFixed(2)} USD` : invoice.amount}</td><td className="py-3 pr-4">{new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { dateStyle: 'medium' }).format(new Date(invoice.purchased_at))}</td><td className="py-3">{invoice.renews_at ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { dateStyle: 'medium' }).format(new Date(invoice.renews_at)) : '—'}</td></tr>)}</tbody></table></div>}
     </section>
   </section>
 }

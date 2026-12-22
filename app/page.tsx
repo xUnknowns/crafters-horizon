@@ -11,10 +11,10 @@ import { CustomDropdown } from '../components/custom-dropdown'
 import { AuthScreen } from '../components/auth-screen'
 import { SettingsPanel } from '../components/settings-panel'
 import { FinanceWorkspace } from '../components/finance-workspace'
-import { FinanceApiError, financeApi, toApiDate } from '../lib/finance-client'
-import { amountInUsd, currencies, formatConvertedMoney, type Currency } from '../lib/currency'
+import { FinanceApiError, financeApi, toApiDate, type ScannedReceipt } from '../lib/finance-client'
+import { amountInUsd, currencies, formatConvertedMoney, type Currency, type CurrencyRates } from '../lib/currency'
 import { useCurrencyRates } from '../lib/use-currency-rates'
-import { authApi, SESSION_KEY, USER_KEY, type AuthSnapshot, type UserProfile } from '../lib/auth-client'
+import { authApi, SESSION_KEY, type AuthSnapshot, type UserProfile } from '../lib/auth-client'
 import { PlanLimitNotice } from '../components/plan-limit-notice'
 import { PlansBilling } from '../components/plans-billing'
 import { normalizePlan, planRules, type Plan } from '../src/config/planRules'
@@ -38,6 +38,7 @@ export default function Page() {
   const [theme, setTheme] = useState<Theme>('system')
   const [today, setToday] = useState<Date | null>(null)
   const [screen, setScreen] = useState<'dashboard' | 'finance' | 'receipt' | 'subscriptions' | 'budgets' | 'plans' | 'settings' | 'notifications'>('dashboard')
+  const [plansVisit, setPlansVisit] = useState(0)
   const [plan, setPlan] = useState<Plan>('free')
   const [currency, setCurrency] = useState<Currency>('USD')
   const rates = useCurrencyRates()
@@ -76,38 +77,41 @@ export default function Page() {
     return () => systemTheme.removeEventListener('change', applyTheme)
   }, [theme])
   useEffect(() => {
+    window.localStorage.removeItem('ch_user_profile')
     const token = window.localStorage.getItem(SESSION_KEY)
     if (token) setSessionToken(token)
     else setAuthResolved(true)
   }, [])
-  const { data: sessionData, error: sessionError } = useSWR(
+  const { data: sessionData, error: sessionError, isValidating: sessionValidating } = useSWR(
     sessionToken ? ['authenticated-user', sessionToken] : null,
     ([, token]) => authApi.me(token),
-    { revalidateOnFocus: false, shouldRetryOnError: false },
+    { revalidateOnMount: true, revalidateOnFocus: true, shouldRetryOnError: false },
   )
   useEffect(() => {
-    if (sessionData?.user) {
+    if (sessionError) {
+      window.localStorage.removeItem(SESSION_KEY)
+      setSessionToken(''); setUser(null); setAccountSnapshot(null); setAuthResolved(true)
+    } else if (sessionData?.user && !sessionValidating) {
       setUser(sessionData.user)
       setAccountSnapshot(sessionData)
       setPlan(normalizePlan(sessionData.user.active_plan))
       setAuthResolved(true)
-    } else if (sessionError) {
-      window.localStorage.removeItem(SESSION_KEY)
-      setSessionToken(''); setUser(null); setAccountSnapshot(null); setAuthResolved(true)
     }
-  }, [sessionData, sessionError])
+  }, [sessionData, sessionError, sessionValidating])
   const acceptAuthentication = (snapshot: AuthSnapshot, token: string) => {
     window.localStorage.setItem(SESSION_KEY, token)
-    window.localStorage.setItem(USER_KEY, JSON.stringify(snapshot.user))
     setSessionToken(token); setUser(snapshot.user); setAccountSnapshot(snapshot); setPlan(normalizePlan(snapshot.user.active_plan)); setAuthResolved(true)
   }
   const logout = async () => {
     if (sessionToken) await authApi.logout(sessionToken).catch(() => undefined)
-    window.localStorage.removeItem(SESSION_KEY); window.localStorage.removeItem(USER_KEY)
+    window.localStorage.removeItem(SESSION_KEY)
     setSessionToken(''); setUser(null); setAccountSnapshot(null); setPlan('free'); setScreen('dashboard')
   }
   if (!showSplash && (!authResolved || !user)) return authResolved ? <AuthScreen locale={locale} onAuthenticated={acceptAuthentication} /> : <main className="grid min-h-screen place-items-center bg-background"><Image src="/crafters-horizon-color.svg" alt="Crafters Horizon" width={72} height={72} className="size-18 animate-pulse object-contain"/></main>
-  const navigate = (next: typeof screen) => setScreen(next)
+  const navigate = (next: typeof screen) => {
+    if (next === 'plans') setPlansVisit((visit) => visit + 1)
+    setScreen(next)
+  }
   const changeLocale = (next: Locale) => {
     setLocale(next)
     try {
@@ -167,10 +171,10 @@ export default function Page() {
         <AnimatePresence mode="wait"><motion.div key={screen} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: .2 }} className="mx-auto max-w-[1440px] px-4 py-7 sm:px-7 sm:py-9 lg:px-10">
           {screen === 'dashboard' && <Dashboard t={t} currency={currency} rates={rates} locale={locale} dateLabel={today ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(today) : ''} firstName={user?.first_name || ''} lastName={user?.last_name || ''} username={user?.username || ''} token={sessionToken} onFinance={chooseFinance} onScanner={openReceiptScanner} onPlans={() => navigate('plans')} />}
           {screen === 'finance' && <FinanceWorkspace screen="finance" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
-          {screen === 'receipt' && <ReceiptScanner t={t} inputRef={inputRef} plan={plan} token={sessionToken} locale={locale} redirectToPlans={redirectToPlans} onSaved={() => navigate('finance')} />}
+          {screen === 'receipt' && <ReceiptScanner t={t} inputRef={inputRef} plan={plan} token={sessionToken} locale={locale} currency={currency} rates={rates} redirectToPlans={redirectToPlans} onSaved={() => navigate('finance')} />}
           {screen === 'subscriptions' && <FinanceWorkspace screen="subscriptions" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'budgets' && <FinanceWorkspace screen="budgets" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
-          {screen === 'plans' && <PlansBilling t={t} plan={plan} token={sessionToken} locale={locale} initialSnapshot={accountSnapshot} onExplorePlans={() => void redirectToPlans()} onSnapshotChange={(snapshot) => { setAccountSnapshot(snapshot); setUser(snapshot.user); setPlan(normalizePlan(snapshot.user.active_plan)) }} onOpenCheckout={async (url) => { if (isTauri()) await openUrl(url); else window.location.assign(url) }} />}
+          {screen === 'plans' && <PlansBilling t={t} token={sessionToken} locale={locale} refreshVersion={plansVisit} onExplorePlans={() => void redirectToPlans()} onSnapshotChange={(snapshot) => { setAccountSnapshot(snapshot); setUser(snapshot.user); setPlan(normalizePlan(snapshot.user.active_plan)) }} onOpenCheckout={async (url) => { if (isTauri()) await openUrl(url); else window.location.assign(url) }} />}
           {screen === 'settings' && user && <SettingsPanel locale={locale} onLocaleChange={changeLocale} currency={currency} onCurrencyChange={setCurrency} theme={theme} onThemeChange={setTheme} user={user} token={sessionToken} onLogout={logout} />}
           {screen === 'notifications' && <NotificationsPanel t={t} />}
         </motion.div></AnimatePresence>
@@ -234,10 +238,9 @@ async function renderPdfFirstPage(file: File): Promise<File> {
   }
 }
 
-function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onSaved }: any) {
+function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, redirectToPlans, onSaved }: { t: typeof en; inputRef: React.RefObject<HTMLInputElement | null>; plan: Plan; token: string; locale: Locale; currency: Currency; rates: CurrencyRates; redirectToPlans: () => Promise<void>; onSaved: () => void }) {
   const [selectedFile, setSelectedFile] = useState('')
-  const [receipt, setReceipt] = useState<{ merchant: string; amount: number; currency: string; category: string; date: string } | null>(null)
-  const [receiptCurrency, setReceiptCurrency] = useState<'USD' | 'CLP' | 'EUR' | 'MXN'>('USD')
+  const [receipt, setReceipt] = useState<ScannedReceipt | null>(null)
   const [busy, setBusy] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [message, setMessage] = useState('')
@@ -272,7 +275,6 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onS
       })
       const scannedReceipt = await financeApi.scanReceipt(token, image)
       setReceipt(scannedReceipt)
-      setReceiptCurrency((['USD', 'CLP', 'EUR', 'MXN'].includes(scannedReceipt.currency) ? scannedReceipt.currency : 'USD') as 'USD' | 'CLP' | 'EUR' | 'MXN')
     } catch (cause) {
       if (cause instanceof FinanceApiError && cause.upgradeRequired) {
         setShowUpgradeNotice(true)
@@ -300,8 +302,8 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onS
       await financeApi.createExpense(token, {
         merchant: String(form.get('merchant') || '').trim(),
         category: String(form.get('category') || '').trim(),
-        amount: Number(form.get('amount')),
-        currency: String(form.get('currency') || 'USD') as 'USD' | 'CLP' | 'EUR' | 'MXN',
+        amount: amountInUsd(Number(form.get('amount')), currency, rates),
+        currency: 'USD',
         occurredAt: toApiDate(String(form.get('date') || '')),
       })
       await mutate(['finance-expenses', token])
@@ -310,7 +312,7 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onS
       if (cause instanceof FinanceApiError && cause.upgradeRequired) {
         setShowUpgradeNotice(true)
         setMessage(t.planExpenseLimitReached)
-      } else setMessage(cause instanceof Error ? cause.message : t.loadError)
+      } else setMessage(cause instanceof Error ? cause.message : t.financeLoadError)
     } finally { setBusy(false) }
   }
   return <section className="mx-auto max-w-3xl"><p className="mb-2 text-sm font-medium text-primary">{t.financeLabel}</p><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.receiptScanner}</h1><p className="mt-2 text-sm leading-6 text-slate-500">{t.scannerIntro}</p></div>{plan === 'free' && <button onClick={redirectToPlans} className="rounded-full bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary">{t.fromPrice}</button>}</div>
@@ -336,7 +338,7 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, redirectToPlans, onS
       {selectedFile && <p aria-live="polite" className="mt-4 text-xs font-medium text-slate-500">{selectedFile}</p>}
     </div>
     {showUpgradeNotice ? <div className="mt-4"><PlanLimitNotice message={message || t.planAiScanRequired} buttonLabel={t.explorePlans} onUpgrade={() => void redirectToPlans()}/></div> : message && <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{message}</p>}
-    {receipt && <form onSubmit={saveExpense} className="mt-5 grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2"><p className="text-sm font-semibold sm:col-span-2">{t.receiptReview}</p><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.merchant}<input name="merchant" required maxLength={120} defaultValue={receipt.merchant} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<input name="category" required maxLength={60} defaultValue={receipt.category} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount}<input name="amount" type="number" required min="0.01" max="1000000000" step="0.01" defaultValue={receipt.amount} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.currency}<CustomDropdown name="currency" ariaLabel={labels.currency} value={receiptCurrency} onChange={(value) => setReceiptCurrency(value as typeof receiptCurrency)} options={['USD', 'CLP', 'EUR', 'MXN'].map((currency) => ({ value: currency, label: currency }))} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.date}<input name="date" type="date" required defaultValue={receipt.date} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><button disabled={busy} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2">{busy ? labels.saving : labels.save}</button></form>}
+    {receipt && <form onSubmit={saveExpense} className="mt-5 grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2"><p className="text-sm font-semibold sm:col-span-2">{t.receiptReview}</p><p className="-mt-2 text-xs leading-5 text-slate-500 sm:col-span-2">{locale === 'es' ? 'Detectado en la boleta: ' : 'Detected on receipt: '}{new Intl.NumberFormat(locale === 'es' ? 'es-CL' : 'en-US', { style: 'currency', currency: receipt.detectedCurrency, maximumFractionDigits: 2 }).format(receipt.originalAmount)} · {receipt.detectedCurrency}</p><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.merchant}<input name="merchant" required maxLength={120} defaultValue={receipt.merchant} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<input name="category" required maxLength={60} defaultValue={receipt.category} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount} ({currency})<input name="amount" type="number" required min="0.01" max="1000000000" step="0.01" defaultValue={Number((receipt.amount * rates.rates[currency]).toFixed(2))} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><div className="flex flex-col gap-1.5 text-sm font-medium"><span>{labels.currency}</span><p className="flex h-11 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm">{currency} <span className="ml-2 text-xs font-normal text-slate-500">{locale === 'es' ? 'Moneda de visualización' : 'Display currency'}</span></p></div><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.date}<input name="date" type="date" required defaultValue={receipt.date} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><button disabled={busy} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2">{busy ? labels.saving : labels.save}</button></form>}
     <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-5"><h3 className="text-sm font-semibold">{t.privacy}</h3><p className="mt-1 text-xs leading-5 text-slate-500">{t.scannerPrivacy}</p></div></section>
 }
 function SubscriptionsView({ t }: any) { return <div className="mx-auto max-w-4xl"><p className="mb-2 text-sm font-medium text-primary">{t.financeLabel}</p><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.subscriptions}</h1><p className="mt-2 text-sm text-slate-500">{t.subscriptionsSub}</p><section className="mt-7 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><div><h2 className="font-semibold">{t.recurringBills}</h2><p className="mt-1 text-xs text-slate-500">{t.nextRenewals}</p></div><span className="rounded-full bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">$312.40 / {t.month}</span></div><div className="mt-4 divide-y divide-slate-100">{bills.map((bill) => <div key={bill.name} className="flex items-center gap-3 py-4"><div className={`merchant-icon ${bill.color}`}>{bill.icon}</div><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{bill.name}</p><p className="mt-1 text-xs text-slate-400">{bill.detail}</p></div><div className="text-right"><p className="text-sm font-semibold">${bill.amount.toFixed(2)}</p><p className="mt-1 text-xs text-slate-400">{bill.days} {t.days}</p></div><button aria-label={`${t.manage} ${bill.name}`} className="ml-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">{t.manage}</button></div>)}</div></section></div> }

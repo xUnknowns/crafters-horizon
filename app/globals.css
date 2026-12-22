@@ -37,6 +37,21 @@
   --ring: #1F5AE0;
 }
 
+html.dark {
+  color-scheme: dark;
+  --background: #09090B;
+  --foreground: #FAFAFA;
+  --card: #18181B;
+  --card-foreground: #FAFAFA;
+  --primary: #5B8CFF;
+  --primary-foreground: #FFFFFF;
+  --accent: #00D9FF;
+  --muted: #27272A;
+  --muted-foreground: #A1A1AA;
+  --border: #27272A;
+  --ring: #5B8CFF;
+}
+
 * { box-sizing: border-box; }
 html, body { min-height: 100%; }
 body { margin: 0; background: var(--background); color: var(--foreground); font-family: inherit; }
@@ -61,3 +76,27 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--primary); 
 .spend-chart::before { position:absolute; width:104px; height:104px; border-radius:50%; background:white; content:''; }
 .spend-chart > div { position:relative; z-index:1; }
 @media (max-width:640px) { .spend-chart { width:120px; height:120px; } .spend-chart::before { width:84px; height:84px; } }
+
+html.dark .bg-white { background-color: var(--card); }
+html.dark .bg-white\/70 { background-color: color-mix(in srgb, var(--card) 70%, transparent); }
+html.dark .bg-slate-50, html.dark .bg-slate-100 { background-color: var(--muted); }
+html.dark .bg-slate-200 { background-color: #3f3f46; }
+html.dark .border-slate-100, html.dark .border-slate-200, html.dark .border-slate-200\/70, html.dark .border-slate-200\/80 { border-color: var(--border); }
+html.dark .text-slate-900, html.dark .text-slate-800, html.dark .text-slate-700 { color: var(--foreground); }
+html.dark .text-slate-600, html.dark .text-slate-500, html.dark .text-slate-400 { color: var(--muted-foreground); }
+html.dark .hover\:bg-slate-50:hover, html.dark .hover\:bg-slate-100:hover { background-color: var(--muted); }
+html.dark .hover\:text-slate-900:hover, html.dark .hover\:text-slate-700:hover { color: var(--foreground); }
+html.dark .quick-chip { border-color: var(--border); background-color: var(--card); color: var(--muted-foreground); }
+html.dark .nav-item { color: var(--muted-foreground); }
+html.dark .nav-item:hover:not(:disabled) { background-color: var(--muted); color: var(--foreground); }
+html.dark .nav-active { background-color: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); }
+html.dark .merchant-icon { border-color: var(--border); background-color: var(--muted); color: var(--foreground); }
+html.dark .spend-chart::before { background-color: var(--card); }
+html.dark .merchant-icon.green { border-color: #166534; background-color: #14532d; color: #bbf7d0; }
+html.dark .merchant-icon.coral { border-color: #9f1239; background-color: #4c0519; color: #fecdd3; }
+html.dark .bg-emerald-50 { background-color: #052e16; }
+html.dark .text-emerald-700 { color: #86efac; }
+html.dark .bg-rose-50 { background-color: #4c0519; }
+html.dark .text-rose-700 { color: #fda4af; }
+html.dark .bg-amber-50 { background-color: #451a03; }
+html.dark .text-amber-700, html.dark .text-amber-600 { color: #fcd34d; }

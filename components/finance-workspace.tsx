@@ -4,6 +4,8 @@ import { FormEvent, useMemo, useState } from 'react'
 import useSWR from 'swr'
 import { ArrowDownLeft, ArrowUpRight, CalendarClock, CircleAlert, CreditCard, LoaderCircle, Pencil, Plus, ReceiptText, RotateCcw, Trash2, Wallet } from 'lucide-react'
 import { FinanceApiError, financeApi, toApiDate, type Budget, type Expense, type Subscription } from '../lib/finance-client'
+import { normalizePlan, planRules } from '../src/config/planRules'
+import { PlanLimitNotice } from './plan-limit-notice'
 import { amountInUsd, formatConvertedMoney, type Currency, type CurrencyRates } from '../lib/currency'
 import { useCurrencyRates } from '../lib/use-currency-rates'
 import { CustomDropdown } from './custom-dropdown'
@@ -45,6 +47,39 @@ const text = {
 type FinanceLabels = ReturnType<typeof text.en>
 function categoryOptions(t: typeof en) {
   return categoryKeys.map(({ value, key }) => ({ value, label: t[key] }))
+}
+
+function csvCell(value: string | number) {
+  return `"${String(value).replaceAll('"', '""')}"`
+}
+
+function exportExpensesCsv(expenses: Expense[]) {
+  const rows = [['Merchant', 'Category', 'Amount', 'Currency', 'Date'], ...expenses.map((item) => [item.merchant, item.category, item.amount, item.currency, item.occurred_at.slice(0, 10)])]
+  const content = `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}`
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'ai-finance-expenses.csv'
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+function escapeHtml(value: string) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+}
+
+function exportExpensesPdf(expenses: Expense[], locale: 'en' | 'es') {
+  const reportWindow = window.open('', '_blank')
+  if (!reportWindow) throw new Error(locale === 'es' ? 'Permite las ventanas emergentes para exportar el PDF.' : 'Allow pop-ups to export the PDF.')
+  const heading = locale === 'es' ? 'Reporte de gastos' : 'Expense report'
+  const tableHeading = locale === 'es' ? ['Comercio', 'Categoría', 'Monto', 'Moneda', 'Fecha'] : ['Merchant', 'Category', 'Amount', 'Currency', 'Date']
+  const header = tableHeading.map((cell) => `<th>${escapeHtml(cell)}</th>`).join('')
+  const rows = expenses.map((item) => `<tr><td>${escapeHtml(item.merchant)}</td><td>${escapeHtml(item.category)}</td><td>${item.amount.toFixed(2)}</td><td>${escapeHtml(item.currency)}</td><td>${escapeHtml(item.occurred_at.slice(0, 10))}</td></tr>`).join('')
+  reportWindow.onload = () => reportWindow.print()
+  reportWindow.document.write(`<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><title>${escapeHtml(heading)}</title><style>body{font:14px Arial,sans-serif;color:#18212b;padding:32px}h1{font-size:22px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #d7dde3}th{background:#f2f5f7}@media print{body{padding:0}}</style></head><body><h1>${escapeHtml(heading)}</h1><table><thead><tr>${header}</tr></thead><tbody>${rows}</tbody></table></body></html>`)
+  reportWindow.document.close()
 }
 
 function localDateKey(date = new Date()) {
@@ -182,6 +217,7 @@ function Overview({ t, labels, locale, currency, rates, plan, expenses, subscrip
   const [showForm, setShowForm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [showUpgradeNotice, setShowUpgradeNotice] = useState(false)
   const [category, setCategory] = useState('All activity')
   const [expenseCategory, setExpenseCategory] = useState('Software')
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null)
@@ -213,6 +249,7 @@ function Overview({ t, labels, locale, currency, rates, plan, expenses, subscrip
     const formElement = event.currentTarget
     setBusy(true)
     setMessage('')
+    setShowUpgradeNotice(false)
     const form = new FormData(formElement)
     try {
       await onCreateExpense({
@@ -226,21 +263,37 @@ function Overview({ t, labels, locale, currency, rates, plan, expenses, subscrip
       setExpenseCategory('Software')
       setShowForm(false)
     } catch (cause) {
-      if (cause instanceof FinanceApiError && cause.upgradeRequired && plan === 'free') {
-        onUpgrade()
-        setMessage(labels.limitReached)
+      if (cause instanceof FinanceApiError && cause.upgradeRequired) {
+        setShowUpgradeNotice(true)
+        setMessage(t.planExpenseLimitReached)
       } else setMessage(cause instanceof Error ? cause.message : labels.loadError)
     } finally { setBusy(false) }
+  }
+
+  function exportReport(format: 'csv' | 'pdf') {
+    if (!planRules[normalizePlan(plan)].allowExport) {
+      setMessage(t.planExportRequired)
+      setShowUpgradeNotice(true)
+      return
+    }
+    setShowUpgradeNotice(false)
+    setMessage('')
+    try {
+      if (format === 'csv') exportExpensesCsv(visibleExpenses)
+      else exportExpensesPdf(visibleExpenses, locale)
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : labels.loadError)
+    }
   }
 
   return <div className="flex flex-col gap-7">
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
       <SectionHeading eyebrow={t.financeLabel} title={t.moneyOverview} description={t.moneySub}/>
-      <button onClick={() => setShowForm((value) => !value)} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-sm"><Plus size={15}/>{labels.addExpense}</button>
+      <div className="flex flex-wrap gap-2"><button onClick={() => exportReport('csv')} className="flex h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground">{t.financeExportCsv}</button><button onClick={() => exportReport('pdf')} className="flex h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground">{t.financeExportPdf}</button><button onClick={() => setShowForm((value) => !value)} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-sm"><Plus size={15}/>{labels.addExpense}</button></div>
     </div>
     {loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={16} className="animate-spin"/>{labels.loading}</p>}
     {error && <ErrorNote message={error instanceof FinanceApiError && error.status === 500 ? `${labels.loadError} ${labels.schemaNote}` : error.message || labels.loadError}/>}
-    {message && <ErrorNote message={message}/>}
+    {showUpgradeNotice ? <PlanLimitNotice message={message} buttonLabel={t.explorePlans} onUpgrade={onUpgrade}/> : message && <ErrorNote message={message}/>}
     {showForm && <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-2">
       <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.merchant}<input name="merchant" required maxLength={120} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label>
       <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<CustomDropdown name="category" ariaLabel={labels.category} value={expenseCategory} onChange={setExpenseCategory} options={categoriesForMenu} className="w-full" triggerClassName="h-11" /></label>
@@ -311,15 +364,17 @@ function Subscriptions({ t, labels, locale, currency, rates, plan, subscriptions
   const [renewingId, setRenewingId] = useState<string | null>(null)
   const categoriesForMenu = categoryOptions(t)
   const [message, setMessage] = useState('')
+  const [showUpgradeNotice, setShowUpgradeNotice] = useState(false)
   const money = (amount: number, sourceCurrency: Currency = 'USD', currencyLocale = locale) => formatConvertedMoney(amount, sourceCurrency, currency, rates, currencyLocale)
   const monthlyEquivalent = subscriptions.reduce((sum, item) => sum + amountInUsd(item.amount, item.currency, rates) * ({ weekly: 52 / 12, monthly: 1, quarterly: 1 / 3, annual: 1 / 12 }[item.billing_cycle]), 0)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const formElement = event.currentTarget
     setMessage('')
-    if (plan === 'free' && subscriptions.length >= 2) {
-      onUpgrade()
-      setMessage(labels.freeLimit)
+    setShowUpgradeNotice(false)
+    if (subscriptions.length >= planRules[normalizePlan(plan)].maxSubscriptions) {
+      setShowUpgradeNotice(true)
+      setMessage(t.planSubscriptionLimitReached)
       return
     }
     setBusy(true)
@@ -338,8 +393,10 @@ function Subscriptions({ t, labels, locale, currency, rates, plan, subscriptions
       setBillingCycle('monthly')
       setOpen(false)
     } catch (cause) {
-      if (cause instanceof FinanceApiError && cause.upgradeRequired) onUpgrade()
-      setMessage(cause instanceof Error ? cause.message : labels.loadError)
+      if (cause instanceof FinanceApiError && cause.upgradeRequired) {
+        setShowUpgradeNotice(true)
+        setMessage(t.planSubscriptionLimitReached)
+      } else setMessage(cause instanceof Error ? cause.message : labels.loadError)
     } finally { setBusy(false) }
   }
   async function markRenewed(item: Subscription) {
@@ -351,9 +408,9 @@ function Subscriptions({ t, labels, locale, currency, rates, plan, subscriptions
     finally { setRenewingId(null) }
   }
   return <div className="flex flex-col gap-6">
-    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><SectionHeading eyebrow={t.financeLabel} title={t.subscriptions} description={t.subscriptionsSub}/><button onClick={() => { if (plan === 'free' && subscriptions.length >= 2) { onUpgrade(); setMessage(labels.freeLimit); return }; setOpen((value) => !value) }} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground"><Plus size={15}/>{labels.newSubscription}</button></div>
+    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><SectionHeading eyebrow={t.financeLabel} title={t.subscriptions} description={t.subscriptionsSub}/><button onClick={() => { if (subscriptions.length >= planRules[normalizePlan(plan)].maxSubscriptions) { setShowUpgradeNotice(true); setMessage(t.planSubscriptionLimitReached); return }; setShowUpgradeNotice(false); setOpen((value) => !value) }} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground"><Plus size={15}/>{labels.newSubscription}</button></div>
     {loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={16} className="animate-spin"/>{labels.loading}</p>}
-    {error && <ErrorNote message={error.message || labels.loadError}/>}{message && <ErrorNote message={message}/>}
+    {error && <ErrorNote message={error.message || labels.loadError}/>}{showUpgradeNotice ? <PlanLimitNotice message={message} buttonLabel={t.explorePlans} onUpgrade={onUpgrade}/> : message && <ErrorNote message={message}/>}
     {open && <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-2"><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.name}<input name="name" required maxLength={120} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<CustomDropdown name="category" ariaLabel={labels.category} value={subscriptionCategory} onChange={setSubscriptionCategory} options={categoriesForMenu} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount} ({currency})<input name="amount" type="number" min="0.01" max="1000000000" step="0.01" required className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.cycle}<CustomDropdown name="cycle" ariaLabel={labels.cycle} value={billingCycle} onChange={setBillingCycle} options={(['weekly', 'monthly', 'quarterly', 'annual'] as const).map((cycle) => ({ value: cycle, label: labels[cycle] }))} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.nextRenewal}<input name="nextBillingAt" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><div className="flex gap-2 sm:col-span-2"><button disabled={busy} className="tactile flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{busy && <LoaderCircle size={15} className="animate-spin"/>}{labels.save}</button><button type="button" onClick={() => setOpen(false)} className="h-10 rounded-xl border border-border px-4 text-sm">{labels.cancel}</button></div></form>}
     <section className="rounded-2xl border border-border bg-card p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{t.recurringBills}</h2><p className="mt-1 text-xs text-muted-foreground">{t.nextRenewals}</p></div><span className="rounded-full bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">{money(monthlyEquivalent, 'USD', locale)} / {t.month}</span></div>{subscriptions.length ? <div className="mt-4 divide-y divide-border">{subscriptions.map((item) => { const remaining = dayDistance(item.next_billing_at); return <div key={item.id} className="flex items-center gap-3 py-4"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/5 text-sm font-semibold text-primary">{item.name.slice(0,1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{item.name}</p><p className="mt-1 text-xs text-muted-foreground">{item.category} · {labels[item.billing_cycle]}</p><p className={`mt-1 text-xs ${remaining < 0 ? 'font-medium text-rose-600' : remaining <= 7 ? 'font-medium text-amber-700' : 'text-muted-foreground'}`}>{remaining < 0 ? labels.overdueBy.replace('{days}', String(Math.abs(remaining))) : remaining === 0 ? labels.dueToday : labels.dueIn.replace('{days}', String(remaining))} · {new Date(`${item.next_billing_at.slice(0, 10)}T12:00:00`).toLocaleDateString(locale === 'es' ? 'es-CL' : 'en-US')}{remaining >= 0 && remaining <= 7 && ` · ${labels.renewalAlert}`}</p>{remaining < 0 && <button type="button" disabled={renewingId === item.id} onClick={() => void markRenewed(item)} className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-primary disabled:opacity-60"><RotateCcw size={13}/>{renewingId === item.id ? labels.loading : labels.markRenewed}</button>}</div><div className="text-right"><p className="text-sm font-semibold">{money(item.amount, item.currency, locale)}</p><button type="button" onClick={() => setEditingSubscriptionId(editingSubscriptionId === item.id ? null : item.id)} aria-label={`${labels.edit} ${item.name}`} title={labels.edit} className="mt-1 mr-2 inline-flex text-muted-foreground hover:text-primary"><Pencil size={14}/></button><button onClick={() => void onDelete(item.id)} aria-label={`${labels.delete} ${item.name}`} className="mt-1 inline-flex text-muted-foreground hover:text-destructive"><Trash2 size={14}/></button></div></div> })}</div> : <p className="mt-5 text-sm text-muted-foreground">{labels.emptySubscriptions}</p>}</section>
     {editingSubscriptionId && subscriptions.find((item) => item.id === editingSubscriptionId) && <SubscriptionEditor key={editingSubscriptionId} item={subscriptions.find((item) => item.id === editingSubscriptionId)!} labels={labels} currency={currency} rates={rates} onCancel={() => setEditingSubscriptionId(null)} onSave={async (values) => { await onUpdate(editingSubscriptionId, values); setEditingSubscriptionId(null) }} />}

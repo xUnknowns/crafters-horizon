@@ -1,4 +1,6 @@
 *.tsbuildinfo
 
-# Private Cloudflare Worker source
-cloudflare/
+# Local-only Cloudflare Worker source and database migration
+/cloudflare/
+/worker.js
+/migrations-sessions.sql

@@ -14,7 +14,7 @@ import { FinanceWorkspace } from '../components/finance-workspace'
 import { FinanceApiError, financeApi, toApiDate, type ScannedReceipt } from '../lib/finance-client'
 import { amountInUsd, currencies, formatConvertedMoney, type Currency, type CurrencyRates } from '../lib/currency'
 import { useCurrencyRates } from '../lib/use-currency-rates'
-import { authApi, createCookieSessionMarker, SESSION_EXPIRED_EVENT, type AuthSnapshot, type UserProfile } from '../lib/auth-client'
+import { authApi, SESSION_EXPIRED_EVENT, type AuthSnapshot, type UserProfile } from '../lib/auth-client'
 import { deleteSecureSessionToken, readSecureSessionToken, writeSecureSessionToken } from '../lib/session-vault'
 import { PlanLimitNotice } from '../components/plan-limit-notice'
 import { PlansBilling } from '../components/plans-billing'
@@ -100,7 +100,7 @@ export default function Page() {
         else setAuthResolved(true)
       }).catch(() => { if (active) setAuthResolved(true) })
     } else {
-      setSessionToken(createCookieSessionMarker())
+      setAuthResolved(true)
     }
     return () => { active = false }
   }, [])
@@ -146,13 +146,9 @@ export default function Page() {
     return () => window.clearTimeout(timer)
   }, [sessionExpiresAt])
   const acceptAuthentication = async (snapshot: AuthSnapshot, token?: string) => {
-    if (isTauri()) {
-      if (!token) throw new Error(t.authGenericError)
-      await writeSecureSessionToken(token)
-      setSessionToken(token)
-    } else {
-      setSessionToken(createCookieSessionMarker())
-    }
+    if (!token) throw new Error(t.authGenericError)
+    if (isTauri()) await writeSecureSessionToken(token)
+    setSessionToken(token)
     setSessionExpiresAt(snapshot.expiresAt || null)
     setUser(snapshot.user); setAccountSnapshot(snapshot); setPlan(normalizePlan(snapshot.user.active_plan)); setAuthResolved(true)
   }

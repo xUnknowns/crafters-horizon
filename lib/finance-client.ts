@@ -74,11 +74,10 @@ async function request<T>(path: string, token: string, method: 'GET' | 'POST' | 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
     cache: 'no-store',
-    credentials: 'include',
+    credentials: 'omit',
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(authorizationToken ? { Authorization: `Bearer ${authorizationToken}` } : {}),
-      ...(!isTauri() ? { 'X-Session-Request': '1' } : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })

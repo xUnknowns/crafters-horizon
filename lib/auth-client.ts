@@ -3,7 +3,6 @@ import type { PlanLimits } from '../src/config/planRules'
 import { readSecureSessionToken } from './session-vault'
 
 export const API_BASE_URL = 'https://craftershorizon.ripdeath56.workers.dev'
-export const COOKIE_SESSION_MARKER = '__http_only_cookie_session__'
 export const SESSION_EXPIRED_EVENT = 'crafters-horizon:session-expired'
 
 export type UserProfile = {
@@ -38,12 +37,8 @@ export function notifySessionExpired() {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
 }
 
-export function createCookieSessionMarker(): string {
-  return `${COOKIE_SESSION_MARKER}:${crypto.randomUUID()}`
-}
-
 export async function resolveSessionToken(token?: string): Promise<string | undefined> {
-  if (!token || token.startsWith(COOKIE_SESSION_MARKER)) return undefined
+  if (!token) return undefined
   return isTauri() ? (await readSecureSessionToken()) || undefined : token
 }
 
@@ -62,7 +57,7 @@ function clientSessionHeaders(): Record<string, string> {
           : /Safari\//i.test(userAgent) ? 'Safari' : 'Browser'
   const type = nativeApp ? 'desktop' : /ipad|tablet/i.test(userAgent) ? 'tablet' : /mobile|iphone|android/i.test(userAgent) ? 'phone' : 'browser'
   return {
-    'X-Session-Transport': nativeApp ? 'native' : 'cookie',
+    'X-Session-Transport': nativeApp ? 'native' : 'browser',
     'X-Device-Name': nativeApp ? `Crafters Horizon - ${platform}` : `${browser} - ${platform}`,
     'X-Device-Type': type,
     'X-Device-Platform': platform,
@@ -73,11 +68,10 @@ async function request<T>(path: string, body?: unknown, token?: string, method: 
   const authorizationToken = await resolveSessionToken(token)
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
-    credentials: 'include',
+    credentials: 'omit',
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(authorizationToken ? { Authorization: `Bearer ${authorizationToken}` } : {}),
-      ...(!isTauri() ? { 'X-Session-Request': '1' } : {}),
       ...(sessionStart ? clientSessionHeaders() : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),

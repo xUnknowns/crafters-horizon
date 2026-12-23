@@ -25,6 +25,7 @@ export type DeviceSession = {
   deviceName: string
   deviceType: 'desktop' | 'browser' | 'phone' | 'tablet'
   platform: string
+  location: string
   createdAt: string
   lastSeenAt: string
   expiresAt: string
@@ -92,6 +93,7 @@ export const authApi = {
     request<{ ok: true }>('/api/auth/password', { currentPassword, newPassword }, token),
   sessions: (token: string) => request<{ sessions: DeviceSession[] }>('/api/auth/sessions', undefined, token),
   revokeSession: (token: string, sessionId: string) => request<{ ok: true }>(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, undefined, token, 'DELETE'),
+  deleteSessionLog: (token: string, sessionId: string) => request<{ ok: true }>(`/api/auth/sessions/${encodeURIComponent(sessionId)}/log`, undefined, token, 'DELETE'),
   revokeAllSessions: (token: string) => request<{ ok: true }>('/api/auth/sessions/revoke-all', {}, token),
   createCheckout: (token: string, planId: string, billingCycle: NonNullable<UserProfile['billing_cycle']>) =>
     request<{ checkoutId: string; purchaseUrl: string }>('/api/checkout/create', { planId, billingCycle }, token),

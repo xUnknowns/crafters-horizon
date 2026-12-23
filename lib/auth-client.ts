@@ -63,7 +63,7 @@ function clientSessionHeaders(): Record<string, string> {
   const type = nativeApp ? 'desktop' : /ipad|tablet/i.test(userAgent) ? 'tablet' : /mobile|iphone|android/i.test(userAgent) ? 'phone' : 'browser'
   return {
     'X-Session-Transport': nativeApp ? 'native' : 'cookie',
-    'X-Device-Name': nativeApp ? `Crafters Horizon · ${platform}` : `${browser} · ${platform}`,
+    'X-Device-Name': nativeApp ? `Crafters Horizon - ${platform}` : `${browser} - ${platform}`,
     'X-Device-Type': type,
     'X-Device-Platform': platform,
   }

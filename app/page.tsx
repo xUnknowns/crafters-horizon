@@ -93,15 +93,11 @@ export default function Page() {
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null)
   useEffect(() => {
     let active = true
-    if (isTauri()) {
-      void readSecureSessionToken().then((token) => {
-        if (!active) return
-        if (token) setSessionToken(token)
-        else setAuthResolved(true)
-      }).catch(() => { if (active) setAuthResolved(true) })
-    } else {
-      setAuthResolved(true)
-    }
+    void readSecureSessionToken().then((token) => {
+      if (!active) return
+      if (token) setSessionToken(token)
+      else setAuthResolved(true)
+    }).catch(() => { if (active) setAuthResolved(true) })
     return () => { active = false }
   }, [])
   useEffect(() => {
@@ -147,7 +143,7 @@ export default function Page() {
   }, [sessionExpiresAt])
   const acceptAuthentication = async (snapshot: AuthSnapshot, token?: string) => {
     if (!token) throw new Error(t.authGenericError)
-    if (isTauri()) await writeSecureSessionToken(token)
+    await writeSecureSessionToken(token)
     setSessionToken(token)
     setSessionExpiresAt(snapshot.expiresAt || null)
     setUser(snapshot.user); setAccountSnapshot(snapshot); setPlan(normalizePlan(snapshot.user.active_plan)); setAuthResolved(true)

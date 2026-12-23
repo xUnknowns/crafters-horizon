@@ -45,6 +45,11 @@ function SessionDeviceIcon({ deviceType }: { deviceType: DeviceSession['deviceTy
   return <Icon size={18} aria-hidden="true" />
 }
 
+function formatSessionDeviceName(name: string) {
+  const normalized = name.replaceAll('\uFFFD', '·')
+  return normalized.replace(/ - (Windows|macOS|Apple|Android|Linux|Unknown)$/, ' · $1')
+}
+
 export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChange, theme, onThemeChange, user, token, onLogout }: Props) {
   const t = locale === 'en' ? en : es
   const { data: sessionData, error: sessionsError, isLoading: sessionsLoading, mutate: mutateSessions } = useSWR(
@@ -173,12 +178,12 @@ export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChan
           {sessionData.sessions.map((session) => <li key={session.id} className="flex items-start gap-3 py-4 first:pt-0 last:pb-0">
             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground"><SessionDeviceIcon deviceType={session.deviceType}/></span>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="truncate text-sm font-medium">{session.deviceName.replaceAll('\uFFFD', '·')}</p><span className={`text-xs font-medium ${session.isCurrent ? 'text-primary' : 'text-muted-foreground'}`}>{session.isCurrent ? t.settingsCurrentDevice : session.status === 'active' ? t.settingsSessionActive : session.status === 'expired' ? t.settingsSessionExpired : t.settingsSessionRevoked}</span></div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="truncate text-sm font-medium">{formatSessionDeviceName(session.deviceName)}</p><span className={`text-xs font-medium ${session.isCurrent ? 'text-primary' : 'text-muted-foreground'}`}>{session.isCurrent ? t.settingsCurrentDevice : session.status === 'active' ? t.settingsSessionActive : session.status === 'expired' ? t.settingsSessionExpired : t.settingsSessionRevoked}</span></div>
               <p className="mt-1 text-xs text-muted-foreground">{session.platform}</p>
               <p className="mt-1 text-xs text-muted-foreground">{t.settingsSessionLastActive}: <time dateTime={session.lastSeenAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(session.lastSeenAt))}</time></p>
               <p className="mt-1 text-xs text-muted-foreground">{t.settingsSessionSignedIn}: <time dateTime={session.createdAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(session.createdAt))}</time></p>
             </div>
-            {session.status === 'active' && <button type="button" onClick={() => setPendingSessionAction(session)} disabled={sessionBusy} aria-label={`${t.settingsSessionRevoke}: ${session.deviceName.replaceAll('\uFFFD', '·')}`} className="shrink-0 rounded-lg px-2.5 py-2 text-xs font-semibold text-destructive transition hover:bg-destructive/10 disabled:opacity-50">{t.settingsSessionRevoke}</button>}
+            {session.status === 'active' && <button type="button" onClick={() => setPendingSessionAction(session)} disabled={sessionBusy} aria-label={`${t.settingsSessionRevoke}: ${formatSessionDeviceName(session.deviceName)}`} className="shrink-0 rounded-lg px-2.5 py-2 text-xs font-semibold text-destructive transition hover:bg-destructive/10 disabled:opacity-50">{t.settingsSessionRevoke}</button>}
           </li>)}
         </ul> : <p className="mt-4 text-sm text-muted-foreground">{t.settingsSessionsEmpty}</p>}
       </div>

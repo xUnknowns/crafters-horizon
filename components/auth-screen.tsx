@@ -7,7 +7,7 @@ import { authApi, type AuthSnapshot } from '../lib/auth-client'
 import en from '../src/locales/en.json'
 import es from '../src/locales/es.json'
 
-type Props = { locale: 'en' | 'es'; onAuthenticated: (snapshot: AuthSnapshot, token: string) => void }
+type Props = { locale: 'en' | 'es'; onAuthenticated: (snapshot: AuthSnapshot, token?: string) => void | Promise<void> }
 const translations = { en, es }
 
 export function AuthScreen({ locale, onAuthenticated }: Props) {
@@ -41,7 +41,7 @@ export function AuthScreen({ locale, onAuthenticated }: Props) {
       const result = mode === 'login'
         ? await authApi.login(String(data.get('identity') || '').trim(), password)
         : await authApi.register({ username: String(data.get('username') || '').trim(), firstName: String(data.get('firstName') || '').trim(), lastName: String(data.get('lastName') || '').trim(), email: String(data.get('email') || '').trim(), password })
-      onAuthenticated(result, result.token)
+      await onAuthenticated(result, result.token)
     } catch (err) {
       setError(err instanceof Error ? err.message : t.authGenericError)
     } finally {

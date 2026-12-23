@@ -1,8 +1,9 @@
 'use client'
 
 import { FormEvent, useState } from 'react'
-import { LogOut, ShieldCheck } from 'lucide-react'
-import { authApi, type UserProfile } from '../lib/auth-client'
+import useSWR from 'swr'
+import { Laptop, LogOut, Monitor, ShieldCheck, Smartphone, Tablet } from 'lucide-react'
+import { authApi, type DeviceSession, type UserProfile } from '../lib/auth-client'
 import { CustomDropdown } from './custom-dropdown'
 import type { Currency } from '../lib/currency'
 import en from '../src/locales/en.json'
@@ -19,7 +20,7 @@ type Props = {
   onThemeChange: (theme: Theme) => void
   user: UserProfile
   token: string
-  onLogout: () => void
+  onLogout: (revokeRemote?: boolean) => void | Promise<void>
 }
 type Preferences = { language: Locale; currency: Currency; dateFormat: 'DD/MM/YYYY' | 'MM/DD/YYYY'; theme: Theme }
 const preferenceKey = 'ch_device_preferences'
@@ -38,11 +39,23 @@ function readPreferences(): Preferences {
   }
 }
 
+function SessionDeviceIcon({ deviceType }: { deviceType: DeviceSession['deviceType'] }) {
+  const Icon = deviceType === 'phone' ? Smartphone : deviceType === 'tablet' ? Tablet : deviceType === 'browser' ? Monitor : Laptop
+  return <Icon size={18} aria-hidden="true" />
+}
+
 export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChange, theme, onThemeChange, user, token, onLogout }: Props) {
   const t = locale === 'en' ? en : es
+  const { data: sessionData, error: sessionsError, isLoading: sessionsLoading, mutate: mutateSessions } = useSWR(
+    token ? ['device-sessions', token] : null,
+    ([, session]) => authApi.sessions(session),
+    { revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false, shouldRetryOnError: false },
+  )
   const [preferences, setPreferences] = useState<Preferences>(() => typeof window === 'undefined' ? { language: locale, currency: 'USD', dateFormat: 'MM/DD/YYYY', theme } : readPreferences())
   const [message, setMessage] = useState('')
+  const [sessionActionError, setSessionActionError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sessionBusy, setSessionBusy] = useState(false)
   const languageOptions = [
     { value: 'en' as const, label: locale === 'en' ? t.languageEnglishInEnglish : t.languageEnglishInSpanish },
     { value: 'es' as const, label: locale === 'en' ? t.languageSpanishInEnglish : t.languageSpanishInSpanish },
@@ -76,12 +89,46 @@ export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChan
     setBusy(true)
     try {
       await authApi.changePassword(token, currentPassword, newPassword)
+      const revokedAt = new Date().toISOString()
+      await mutateSessions((current) => current ? { sessions: current.sessions.map((session) => session.isCurrent ? session : session.status === 'active' ? { ...session, status: 'revoked', revokedAt, isCurrent: false } : session) } : current, { revalidate: false })
       setMessage(t.settingsPasswordUpdated)
       form.reset()
     } catch {
       setMessage(t.settingsPasswordError)
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function revokeSession(session: DeviceSession) {
+    if (!window.confirm(t.settingsSessionsConfirmRevoke)) return
+    setSessionActionError('')
+    setSessionBusy(true)
+    try {
+      await authApi.revokeSession(token, session.id)
+      const revokedAt = new Date().toISOString()
+      await mutateSessions((current) => current ? { sessions: current.sessions.map((item) => item.id === session.id ? { ...item, status: 'revoked', revokedAt, isCurrent: false } : item) } : current, { revalidate: false })
+      if (session.isCurrent) await onLogout(false)
+    } catch {
+      setSessionActionError(t.settingsSessionsActionError)
+    } finally {
+      setSessionBusy(false)
+    }
+  }
+
+  async function revokeAllSessions() {
+    if (!window.confirm(t.settingsSessionsConfirmRevokeAll)) return
+    setSessionActionError('')
+    setSessionBusy(true)
+    try {
+      await authApi.revokeAllSessions(token)
+      const revokedAt = new Date().toISOString()
+      await mutateSessions((current) => current ? { sessions: current.sessions.map((session) => session.status === 'active' ? { ...session, status: 'revoked', revokedAt, isCurrent: false } : session) } : current, { revalidate: false })
+      await onLogout(false)
+    } catch {
+      setSessionActionError(t.settingsSessionsActionError)
+    } finally {
+      setSessionBusy(false)
     }
   }
 
@@ -116,13 +163,32 @@ export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChan
 
     <section className="rounded-2xl border border-border bg-card p-5 sm:p-6">
       <div className="flex items-center gap-2"><ShieldCheck size={17} className="text-primary"/><h2 className="text-sm font-semibold">{t.settingsSecurity}</h2></div>
+      <div className="mt-6 border-t border-border pt-5">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+          <div><h3 className="text-sm font-semibold">{t.settingsSessionsTitle}</h3><p className="mt-1 max-w-xl text-xs leading-5 text-muted-foreground">{t.settingsSessionsDescription}</p></div>
+          <button type="button" onClick={() => void revokeAllSessions()} disabled={sessionBusy || !sessionData?.sessions.some((session) => session.status === 'active')} className="shrink-0 rounded-lg border border-destructive/30 px-3 py-2 text-xs font-semibold text-destructive transition hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50">{t.settingsSessionsRevokeAll}</button>
+        </div>
+        {sessionActionError && <p role="alert" className="mt-3 text-xs text-destructive">{sessionActionError}</p>}
+        {sessionsLoading ? <p role="status" className="mt-4 text-sm text-muted-foreground">{t.settingsSessionsLoading}</p> : sessionsError ? <p role="alert" className="mt-4 text-sm text-destructive">{t.settingsSessionsLoadError}</p> : sessionData?.sessions.length ? <ul className="mt-4 divide-y divide-border">
+          {sessionData.sessions.map((session) => <li key={session.id} className="flex items-start gap-3 py-4 first:pt-0 last:pb-0">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground"><SessionDeviceIcon deviceType={session.deviceType}/></span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="truncate text-sm font-medium">{session.deviceName}</p><span className={`text-xs font-medium ${session.isCurrent ? 'text-primary' : 'text-muted-foreground'}`}>{session.isCurrent ? t.settingsCurrentDevice : session.status === 'active' ? t.settingsSessionActive : session.status === 'expired' ? t.settingsSessionExpired : t.settingsSessionRevoked}</span></div>
+              <p className="mt-1 text-xs text-muted-foreground">{session.platform}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{t.settingsSessionLastActive}: <time dateTime={session.lastSeenAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(session.lastSeenAt))}</time></p>
+              <p className="mt-1 text-xs text-muted-foreground">{t.settingsSessionSignedIn}: <time dateTime={session.createdAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(session.createdAt))}</time></p>
+            </div>
+            {session.status === 'active' && <button type="button" onClick={() => void revokeSession(session)} disabled={sessionBusy} aria-label={`${t.settingsSessionRevoke}: ${session.deviceName}`} className="shrink-0 rounded-lg px-2.5 py-2 text-xs font-semibold text-destructive transition hover:bg-destructive/10 disabled:opacity-50">{t.settingsSessionRevoke}</button>}
+          </li>)}
+        </ul> : <p className="mt-4 text-sm text-muted-foreground">{t.settingsSessionsEmpty}</p>}
+      </div>
       <form onSubmit={changePassword} className="mt-5 grid gap-4 sm:grid-cols-2">
         <label className="flex flex-col gap-1.5 text-xs font-medium">{t.settingsCurrentPassword}<input className={input} type="password" name="currentPassword" required autoComplete="current-password" maxLength={128}/></label>
         <label className="flex flex-col gap-1.5 text-xs font-medium">{t.settingsNewPassword}<input className={input} type="password" name="newPassword" required minLength={10} autoComplete="new-password" maxLength={128}/></label>
         <label className="flex flex-col gap-1.5 text-xs font-medium sm:col-span-2">{t.settingsConfirmPassword}<input className={input} type="password" name="confirmPassword" required minLength={10} autoComplete="new-password" maxLength={128}/></label>
         <div className="flex items-center justify-between gap-3 sm:col-span-2"><p role="status" aria-live="polite" className="text-xs text-muted-foreground">{message}</p><button disabled={busy} className="rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground disabled:opacity-60">{busy ? t.settingsSaving : t.settingsChangePassword}</button></div>
       </form>
-      <button onClick={onLogout} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive transition hover:bg-destructive/10"><LogOut size={16}/>{t.settingsLogout}</button>
+      <button onClick={() => void onLogout()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive transition hover:bg-destructive/10"><LogOut size={16}/>{t.settingsLogout}</button>
     </section>
   </div>
 }

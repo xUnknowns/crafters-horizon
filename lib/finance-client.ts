@@ -1,4 +1,5 @@
-import { API_BASE_URL } from './auth-client'
+import { isTauri } from '@tauri-apps/api/core'
+import { API_BASE_URL, notifySessionExpired, resolveSessionToken } from './auth-client'
 import { DEFAULT_CURRENCY_RATES, currencies, type Currency, type CurrencyRates } from './currency'
 
 export type { Currency, CurrencyRates } from './currency'
@@ -69,16 +70,20 @@ export class FinanceApiError extends Error {
 }
 
 async function request<T>(path: string, token: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<T> {
+  const authorizationToken = await resolveSessionToken(token)
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
     cache: 'no-store',
+    credentials: 'include',
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      Authorization: `Bearer ${token}`,
+      ...(authorizationToken ? { Authorization: `Bearer ${authorizationToken}` } : {}),
+      ...(!isTauri() ? { 'X-Session-Request': '1' } : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const payload: unknown = await response.json().catch(() => ({}))
+  if (response.status === 401 && token) notifySessionExpired()
   if (!response.ok) {
     const error = payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
       ? payload.error

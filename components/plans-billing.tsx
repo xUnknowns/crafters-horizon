@@ -11,15 +11,15 @@ type Props = {
   t: typeof en
   token: string
   locale: 'en' | 'es'
-  refreshVersion: number
+  snapshot: AuthSnapshot | null
   onExplorePlans: () => void
   onSnapshotChange: (snapshot: AuthSnapshot) => void
   onOpenCheckout: (url: string) => Promise<void>
 }
 
-export function PlansBilling({ t, token, locale, refreshVersion, onExplorePlans, onSnapshotChange, onOpenCheckout }: Props) {
-  const { data, error, isLoading, mutate } = useSWR(token ? ['plan-usage', token, refreshVersion] : null, ([, session]) => authApi.me(session), { revalidateOnMount: true, revalidateOnFocus: true, shouldRetryOnError: false, onSuccess: onSnapshotChange })
-  const { data: billing, error: billingError, isLoading: billingLoading, mutate: refreshBilling } = useSWR(token ? ['billing-history', token] : null, ([, session]) => authApi.billingHistory(session), { revalidateOnFocus: true, shouldRetryOnError: false })
+export function PlansBilling({ t, token, locale, snapshot, onExplorePlans, onSnapshotChange, onOpenCheckout }: Props) {
+  const { data, error, isLoading, mutate } = useSWR(token ? ['plan-usage', token] : null, ([, session]) => authApi.me(session), { fallbackData: snapshot ?? undefined, revalidateOnMount: false, revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false, shouldRetryOnError: false, onSuccess: onSnapshotChange })
+  const { data: billing, error: billingError, isLoading: billingLoading, mutate: refreshBilling } = useSWR(token ? ['billing-history', token] : null, ([, session]) => authApi.billingHistory(session), { revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false, shouldRetryOnError: false })
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
   const currentPlan = data ? normalizePlan(data.user.active_plan) : 'free'

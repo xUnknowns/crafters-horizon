@@ -112,9 +112,9 @@ function SectionHeading({ eyebrow, title, description }: { eyebrow: string; titl
 export function FinanceWorkspace({ screen, plan, token, locale, currency, t, onUpgrade }: Props) {
   const rates = useCurrencyRates()
   const labels = text.en(t)
-  const expensesQuery = useSWR(token ? ['finance-expenses', token] : null, ([, session]) => financeApi.expenses(session), { revalidateOnFocus: true, shouldRetryOnError: false })
-  const subscriptionsQuery = useSWR(token ? ['finance-subscriptions', token] : null, ([, session]) => financeApi.subscriptions(session), { revalidateOnFocus: true, shouldRetryOnError: false })
-  const budgetsQuery = useSWR(token ? ['finance-budgets', token] : null, ([, session]) => financeApi.budgets(session), { revalidateOnFocus: true, shouldRetryOnError: false })
+  const expensesQuery = useSWR(token ? ['finance-expenses', token] : null, ([, session]) => financeApi.expenses(session), { revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false, shouldRetryOnError: false })
+  const subscriptionsQuery = useSWR(token ? ['finance-subscriptions', token] : null, ([, session]) => financeApi.subscriptions(session), { revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false, shouldRetryOnError: false })
+  const budgetsQuery = useSWR(token ? ['finance-budgets', token] : null, ([, session]) => financeApi.budgets(session), { revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false, shouldRetryOnError: false })
 
   if (screen === 'finance') {
     return <Overview

@@ -1,8 +1,8 @@
 'use client'
 
 import { FormEvent, useState } from 'react'
-import useSWR from 'swr'
-import { ArrowLeft, Bell, Blocks, ChevronRight, Clock, CreditCard, KeyRound, Laptop, LifeBuoy, LockKeyhole, LogOut, MapPin, Monitor, MonitorSmartphone, Palette, ShieldCheck, Smartphone, Tablet, Trash2, UserRound } from 'lucide-react'
+import useSWR, { mutate } from 'swr'
+import { ArrowLeft, Bell, Blocks, ChevronRight, Clock, CreditCard, KeyRound, Laptop, LifeBuoy, LockKeyhole, LogOut, MapPin, Monitor, MonitorSmartphone, Palette, ShieldCheck, Smartphone, Tablet, Trash2, UserPen, UserRound } from 'lucide-react'
 import { authApi, type DeviceSession, type UserProfile } from '../lib/auth-client'
 import { ConfirmationDialog } from './confirmation-dialog'
 import { CustomDropdown } from './custom-dropdown'
@@ -13,7 +13,7 @@ import es from '../src/locales/es.json'
 
 type Locale = 'en' | 'es'
 type Theme = 'default' | 'system' | 'dark'
-export type SettingsSection = 'overview' | 'preferences' | 'notifications' | 'security' | 'privacy' | 'devices' | 'billing' | 'apps' | 'support'
+export type SettingsSection = 'overview' | 'profile' | 'preferences' | 'notifications' | 'security' | 'privacy' | 'devices' | 'billing' | 'apps' | 'support'
 type TextKey = keyof typeof en
 type Props = {
   section: SettingsSection
@@ -36,6 +36,7 @@ const preferenceKey = 'ch_device_preferences'
 
 export const settingsCategories: SettingsCategory[] = [
   { id: 'overview', icon: UserRound, titleKey: 'settingsOverview', descriptionKey: 'settingsOverviewDesc' },
+  { id: 'profile', icon: UserPen, titleKey: 'settingsProfileTitle', descriptionKey: 'settingsProfileDesc' },
   { id: 'preferences', icon: Palette, titleKey: 'settingsAppearance', descriptionKey: 'settingsPreferencesDesc' },
   { id: 'notifications', icon: Bell, titleKey: 'settingsNotificationsTitle', descriptionKey: 'settingsNotificationsDesc', comingSoon: true },
   { id: 'security', icon: KeyRound, titleKey: 'settingsSecurity', descriptionKey: 'settingsSecurityDesc' },
@@ -44,11 +45,6 @@ export const settingsCategories: SettingsCategory[] = [
   { id: 'billing', icon: CreditCard, titleKey: 'settingsBillingTitle', descriptionKey: 'settingsBillingDesc' },
   { id: 'apps', icon: Blocks, titleKey: 'settingsAppsTitle', descriptionKey: 'settingsAppsDesc', comingSoon: true },
   { id: 'support', icon: LifeBuoy, titleKey: 'settingsSupportTitle', descriptionKey: 'settingsSupportDesc', comingSoon: true },
-]
-
-const profileComingSoon: ComingSoonOption[] = [
-  { titleKey: 'settingsAvatar', descriptionKey: 'settingsAvatarDesc' },
-  { titleKey: 'settingsBasicProfile', descriptionKey: 'settingsBasicProfileDesc' },
 ]
 
 const preferencesComingSoon: ComingSoonOption[] = [
@@ -175,7 +171,7 @@ function ComingSoonNotice({ t }: { t: typeof en }) {
   </div>
 }
 
-function BillingLinkRow({ title, description, onClick }: { title: string; description: string; onClick: () => void }) {
+function SettingLinkRow({ title, description, onClick }: { title: string; description: string; onClick: () => void }) {
   return <li>
     <button type="button" onClick={onClick} className="group flex w-full items-center justify-between gap-3 rounded-lg py-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <span className="min-w-0">
@@ -196,6 +192,8 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
   )
   const [preferences, setPreferences] = useState<Preferences>(() => typeof window === 'undefined' ? { language: locale, currency: 'USD', dateFormat: 'MM/DD/YYYY', theme } : readPreferences())
   const [message, setMessage] = useState('')
+  const [profileMessage, setProfileMessage] = useState('')
+  const [profileBusy, setProfileBusy] = useState(false)
   const [sessionActionError, setSessionActionError] = useState('')
   const [pendingSessionAction, setPendingSessionAction] = useState<DeviceSession | 'all' | null>(null)
   const [pendingDeleteLog, setPendingDeleteLog] = useState<DeviceSession | null>(null)
@@ -256,6 +254,26 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
       setMessage(t.settingsPasswordError)
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setProfileMessage('')
+    const data = new FormData(event.currentTarget)
+    const username = String(data.get('username') || '').trim()
+    const firstName = String(data.get('firstName') || '').trim()
+    const lastName = String(data.get('lastName') || '').trim()
+    if (!/^[A-Za-z0-9_]{3,32}$/.test(username) || !firstName || !lastName) { setProfileMessage(t.settingsProfileError); return }
+    setProfileBusy(true)
+    try {
+      const snapshot = await authApi.updateProfile(token, { username, firstName, lastName })
+      await mutate(['authenticated-user', token], snapshot, { revalidate: false })
+      setProfileMessage(t.settingsProfileUpdated)
+    } catch (error) {
+      setProfileMessage(error instanceof Error && /taken/i.test(error.message) ? t.settingsProfileUsernameTaken : t.settingsProfileError)
+    } finally {
+      setProfileBusy(false)
     }
   }
 
@@ -369,6 +387,24 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
           <ComingSoonBlock options={preferencesComingSoon} t={t} />
         </>}
 
+        {section === 'profile' && <>
+          <div className="flex items-center gap-4">
+            <span aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-full bg-primary/10 text-lg font-semibold uppercase text-primary">{`${user.first_name?.[0] || ''}${user.last_name?.[0] || ''}`}</span>
+            <div className="min-w-0">
+              <p className="text-sm font-medium">{t.settingsAvatar}</p>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">{t.settingsAvatarDesc}</p>
+            </div>
+          </div>
+          <form onSubmit={saveProfile} className="mt-6 grid gap-4 border-t border-border pt-5 sm:grid-cols-2">
+            <label className="flex flex-col gap-1.5 text-xs font-medium">{t.settingsUsername}<input className={input} name="username" defaultValue={user.username} required pattern="[A-Za-z0-9_]{3,32}" minLength={3} maxLength={32} autoComplete="username" /></label>
+            <label className="flex flex-col gap-1.5 text-xs font-medium">{t.authFirstName}<input className={input} name="firstName" defaultValue={user.first_name} required minLength={1} maxLength={80} autoComplete="given-name" /></label>
+            <label className="flex flex-col gap-1.5 text-xs font-medium">{t.authLastName}<input className={input} name="lastName" defaultValue={user.last_name} required minLength={1} maxLength={80} autoComplete="family-name" /></label>
+            <label className="flex flex-col gap-1.5 text-xs font-medium">{t.settingsEmail}<input className={`${input} cursor-default text-muted-foreground`} value={user.email} readOnly aria-describedby="profile-email-note" /></label>
+            <p id="profile-email-note" className="text-xs leading-5 text-muted-foreground sm:col-span-2">{t.settingsProfileEmailNote}</p>
+            <div className="flex flex-col-reverse items-stretch justify-between gap-3 sm:col-span-2 sm:flex-row sm:items-center"><p role="status" aria-live="polite" className="text-xs text-muted-foreground">{profileMessage}</p><button disabled={profileBusy} className="rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-60">{profileBusy ? t.settingsSaving : t.settingsSaveProfile}</button></div>
+          </form>
+        </>}
+
         {section === 'security' && <>
           <form onSubmit={changePassword} className="grid gap-4 sm:grid-cols-2">
             <label className="flex flex-col gap-1.5 text-xs font-medium">{t.settingsCurrentPassword}<input className={input} type="password" name="currentPassword" required autoComplete="current-password" maxLength={128} /></label>
@@ -432,9 +468,9 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
             <div><dt className="text-xs text-muted-foreground">{t.settingsBillingRenewal}</dt><dd className="mt-1 text-sm font-medium">{renewalLabel}</dd></div>
           </dl>
           <ul className="flex flex-col divide-y divide-border border-t border-border">
-            <BillingLinkRow title={t.settingsBillingHistory} description={t.settingsBillingHistoryDesc} onClick={onOpenPlans} />
-            <BillingLinkRow title={t.settingsBillingChangePlan} description={t.settingsBillingChangePlanDesc} onClick={onOpenPlans} />
-            <BillingLinkRow title={t.settingsBillingCancel} description={t.settingsBillingCancelDesc} onClick={onOpenPlans} />
+            <SettingLinkRow title={t.settingsBillingHistory} description={t.settingsBillingHistoryDesc} onClick={onOpenPlans} />
+            <SettingLinkRow title={t.settingsBillingChangePlan} description={t.settingsBillingChangePlanDesc} onClick={onOpenPlans} />
+            <SettingLinkRow title={t.settingsBillingCancel} description={t.settingsBillingCancelDesc} onClick={onOpenPlans} />
             <li className="flex items-start justify-between gap-3 py-4">
               <div className="min-w-0">
                 <p className="text-sm font-medium">{t.settingsBillingPaymentMethod}</p>
@@ -470,7 +506,10 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
         <div><dt className="text-xs text-muted-foreground">{t.settingsAccountStatus}</dt><dd className="mt-1 inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{t.settingsAccountActive}</dd></div>
         <div><dt className="text-xs text-muted-foreground">{t.settingsActivePlan}</dt><dd className="mt-1 inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{user.active_plan.replaceAll('_', ' ')}</dd></div>
       </dl>
-      <ComingSoonBlock options={profileComingSoon} t={t} />
+      <ul className="mt-6 flex flex-col divide-y divide-border border-t border-border">
+        <SettingLinkRow title={t.settingsAvatar} description={t.settingsAvatarDesc} onClick={() => onSectionChange('profile')} />
+        <SettingLinkRow title={t.settingsBasicProfile} description={t.settingsBasicProfileDesc} onClick={() => onSectionChange('profile')} />
+      </ul>
     </section>
 
     <section aria-label={t.settings} className="grid gap-3 sm:grid-cols-2">

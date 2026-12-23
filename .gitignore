@@ -1,6 +1,6 @@
 *.tsbuildinfo
 
 # Local-only Cloudflare Worker source and database migration
-/cloudflare/
+cloudflare/
 /worker.js
 /migrations-sessions.sql

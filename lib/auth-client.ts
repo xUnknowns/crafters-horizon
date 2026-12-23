@@ -38,8 +38,8 @@ export function notifySessionExpired() {
 }
 
 export async function resolveSessionToken(token?: string): Promise<string | undefined> {
-  if (!token) return undefined
-  return isTauri() ? (await readSecureSessionToken()) || undefined : token
+  if (token) return token
+  return (await readSecureSessionToken()) || undefined
 }
 
 function clientSessionHeaders(): Record<string, string> {
@@ -77,7 +77,7 @@ async function request<T>(path: string, body?: unknown, token?: string, method: 
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const payload = await response.json().catch(() => ({}))
-  if (response.status === 401 && token) notifySessionExpired()
+  if (response.status === 401 && authorizationToken) notifySessionExpired()
   if (!response.ok) throw new Error(payload.error || 'Request failed. Please try again.')
   return payload as T
 }

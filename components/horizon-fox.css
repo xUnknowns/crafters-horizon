@@ -1,0 +1,68 @@
+/* Horizon Fox mascot — rock-solid SVG art direction with state-driven motion */
+.hf {
+  display: block;
+  height: auto;
+  overflow: visible;
+  --ease: cubic-bezier(.34, 1.3, .64, 1);
+}
+.hf * {
+  --ease: cubic-bezier(.34, 1.3, .64, 1);
+}
+.hf-ink { stroke: #0b1240; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.hf-blue { fill: #3d6bff; }
+.hf-deep { fill: #2538a8; }
+.hf-violet { fill: #a995ff; }
+.hf-white { fill: #f3f6ff; }
+.hf-dark { fill: #0b1240; }
+.hf-cyan { fill: #4de3ff; }
+.hf-line { fill: none; stroke: #0b1240; stroke-width: 3; stroke-linecap: round; }
+
+.hf-move { transition: transform .45s var(--ease), opacity .25s; }
+.hf-body { transform-origin: 120px 196px; animation: hf-breathe 3.8s ease-in-out infinite; }
+.hf-tail { transform-origin: 145px 178px; animation: hf-tail 5s ease-in-out infinite; }
+.hf-pupil { transform: translate(var(--hf-x, 0px), var(--hf-y, 0px)); transition: transform .18s; }
+.hf-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform .09s, opacity .2s;
+}
+.hf.is-blinking .hf-eye { transform: scaleY(.1); }
+.hf-happy, .hf-joy, .hf-worry, .hf-brows { opacity: 0; }
+
+/* Arms rotate at the shoulder, stretch the limb, and carry the paw */
+.hf-arm { --a: 20deg; --s: 1; transform: rotate(var(--a)); }
+.hf-arm--r { --a: -20deg; }
+.hf-limb { transform: scaleY(var(--s)); transition: transform .45s var(--ease); }
+.hf-paw { transform: translateY(calc(36px * var(--s))); transition: transform .45s var(--ease); }
+
+/* States */
+.hf[data-state^=focus] .hf-head { transform: translateY(3px); }
+.hf[data-state=focus-password] .hf-arm { --a: 190deg; --s: 1.55; }
+.hf[data-state=focus-password] .hf-arm--r { --a: -190deg; }
+.hf[data-state=success] .hf-arm { --a: 128deg; --s: 1.25; }
+.hf[data-state=success] .hf-arm--r { --a: -128deg; }
+.hf[data-state=success] :is(.hf-eye, .hf-smile),
+.hf[data-state=error] .hf-smile { opacity: 0; }
+.hf[data-state=success] :is(.hf-happy, .hf-joy),
+.hf[data-state=error] :is(.hf-worry, .hf-brows) { opacity: 1; }
+.hf[data-state=success] .hf-jump { animation: hf-jump .65s ease-in-out .1s 3; }
+.hf[data-state=loading] .hf-jump { animation: hf-sway 1.6s ease-in-out infinite; }
+.hf[data-state=loading] .hf-tail { animation: hf-wag .9s ease-in-out infinite; }
+.hf[data-state=loading] .hf-core { animation: hf-pulse .9s ease-in-out infinite; }
+.hf[data-state=error] .hf-ear--l { transform: rotate(-24deg); }
+.hf[data-state=error] .hf-ear--r { transform: rotate(24deg); }
+.hf[data-state=error] .hf-jump { animation: hf-shake .45s ease-in-out; }
+.hf-ear--l { transform-origin: 88px 58px; }
+.hf-ear--r { transform-origin: 152px 58px; }
+
+@keyframes hf-breathe { 50% { transform: scale(1.012, 1.022); } }
+@keyframes hf-tail { 50% { transform: rotate(5deg); } }
+@keyframes hf-wag { 50% { transform: rotate(16deg); } }
+@keyframes hf-sway { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+@keyframes hf-pulse { 50% { opacity: .25; } }
+@keyframes hf-jump { 45% { transform: translateY(-9px); } }
+@keyframes hf-shake { 25% { transform: translateX(-6px); } 60% { transform: translateX(5px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .hf, .hf * { animation: none !important; transition: none !important; }
+}

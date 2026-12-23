@@ -65,7 +65,7 @@ function clientSessionHeaders(): Record<string, string> {
   }
 }
 
-async function request<T>(path: string, body?: unknown, token?: string, method: 'GET' | 'POST' | 'DELETE' = body === undefined ? 'GET' : 'POST', sessionStart = false): Promise<T> {
+async function request<T>(path: string, body?: unknown, token?: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = body === undefined ? 'GET' : 'POST', sessionStart = false): Promise<T> {
   const authorizationToken = await resolveSessionToken(token)
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
@@ -91,6 +91,8 @@ export const authApi = {
   logout: (token: string) => request<{ ok: true }>('/api/auth/logout', {}, token),
   changePassword: (token: string, currentPassword: string, newPassword: string) =>
     request<{ ok: true }>('/api/auth/password', { currentPassword, newPassword }, token),
+  updateProfile: (token: string, values: { username: string; firstName: string; lastName: string }) =>
+    request<AuthSnapshot & { expiresAt: string }>('/api/auth/profile', values, token, 'PUT'),
   sessions: (token: string) => request<{ sessions: DeviceSession[] }>('/api/auth/sessions', undefined, token),
   revokeSession: (token: string, sessionId: string) => request<{ ok: true }>(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, undefined, token, 'DELETE'),
   deleteSessionLog: (token: string, sessionId: string) => request<{ ok: true }>(`/api/auth/sessions/${encodeURIComponent(sessionId)}/log`, undefined, token, 'DELETE'),

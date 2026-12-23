@@ -4,6 +4,7 @@ import { FormEvent, useState } from 'react'
 import useSWR from 'swr'
 import { Laptop, LogOut, Monitor, ShieldCheck, Smartphone, Tablet } from 'lucide-react'
 import { authApi, type DeviceSession, type UserProfile } from '../lib/auth-client'
+import { ConfirmationDialog } from './confirmation-dialog'
 import { CustomDropdown } from './custom-dropdown'
 import type { Currency } from '../lib/currency'
 import en from '../src/locales/en.json'
@@ -54,6 +55,7 @@ export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChan
   const [preferences, setPreferences] = useState<Preferences>(() => typeof window === 'undefined' ? { language: locale, currency: 'USD', dateFormat: 'MM/DD/YYYY', theme } : readPreferences())
   const [message, setMessage] = useState('')
   const [sessionActionError, setSessionActionError] = useState('')
+  const [pendingSessionAction, setPendingSessionAction] = useState<DeviceSession | 'all' | null>(null)
   const [busy, setBusy] = useState(false)
   const [sessionBusy, setSessionBusy] = useState(false)
   const languageOptions = [
@@ -101,7 +103,6 @@ export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChan
   }
 
   async function revokeSession(session: DeviceSession) {
-    if (!window.confirm(t.settingsSessionsConfirmRevoke)) return
     setSessionActionError('')
     setSessionBusy(true)
     try {
@@ -117,7 +118,6 @@ export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChan
   }
 
   async function revokeAllSessions() {
-    if (!window.confirm(t.settingsSessionsConfirmRevokeAll)) return
     setSessionActionError('')
     setSessionBusy(true)
     try {
@@ -166,19 +166,19 @@ export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChan
       <div className="mt-6 border-t border-border pt-5">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
           <div><h3 className="text-sm font-semibold">{t.settingsSessionsTitle}</h3><p className="mt-1 max-w-xl text-xs leading-5 text-muted-foreground">{t.settingsSessionsDescription}</p></div>
-          <button type="button" onClick={() => void revokeAllSessions()} disabled={sessionBusy || !sessionData?.sessions.some((session) => session.status === 'active')} className="shrink-0 rounded-lg border border-destructive/30 px-3 py-2 text-xs font-semibold text-destructive transition hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50">{t.settingsSessionsRevokeAll}</button>
+          <button type="button" onClick={() => setPendingSessionAction('all')} disabled={sessionBusy || !sessionData?.sessions.some((session) => session.status === 'active')} className="shrink-0 rounded-lg border border-destructive/30 px-3 py-2 text-xs font-semibold text-destructive transition hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50">{t.settingsSessionsRevokeAll}</button>
         </div>
         {sessionActionError && <p role="alert" className="mt-3 text-xs text-destructive">{sessionActionError}</p>}
         {sessionsLoading ? <p role="status" className="mt-4 text-sm text-muted-foreground">{t.settingsSessionsLoading}</p> : sessionsError ? <p role="alert" className="mt-4 text-sm text-destructive">{t.settingsSessionsLoadError}</p> : sessionData?.sessions.length ? <ul className="mt-4 divide-y divide-border">
           {sessionData.sessions.map((session) => <li key={session.id} className="flex items-start gap-3 py-4 first:pt-0 last:pb-0">
             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground"><SessionDeviceIcon deviceType={session.deviceType}/></span>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="truncate text-sm font-medium">{session.deviceName}</p><span className={`text-xs font-medium ${session.isCurrent ? 'text-primary' : 'text-muted-foreground'}`}>{session.isCurrent ? t.settingsCurrentDevice : session.status === 'active' ? t.settingsSessionActive : session.status === 'expired' ? t.settingsSessionExpired : t.settingsSessionRevoked}</span></div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="truncate text-sm font-medium">{session.deviceName.replaceAll('\uFFFD', '·')}</p><span className={`text-xs font-medium ${session.isCurrent ? 'text-primary' : 'text-muted-foreground'}`}>{session.isCurrent ? t.settingsCurrentDevice : session.status === 'active' ? t.settingsSessionActive : session.status === 'expired' ? t.settingsSessionExpired : t.settingsSessionRevoked}</span></div>
               <p className="mt-1 text-xs text-muted-foreground">{session.platform}</p>
               <p className="mt-1 text-xs text-muted-foreground">{t.settingsSessionLastActive}: <time dateTime={session.lastSeenAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(session.lastSeenAt))}</time></p>
               <p className="mt-1 text-xs text-muted-foreground">{t.settingsSessionSignedIn}: <time dateTime={session.createdAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(session.createdAt))}</time></p>
             </div>
-            {session.status === 'active' && <button type="button" onClick={() => void revokeSession(session)} disabled={sessionBusy} aria-label={`${t.settingsSessionRevoke}: ${session.deviceName}`} className="shrink-0 rounded-lg px-2.5 py-2 text-xs font-semibold text-destructive transition hover:bg-destructive/10 disabled:opacity-50">{t.settingsSessionRevoke}</button>}
+            {session.status === 'active' && <button type="button" onClick={() => setPendingSessionAction(session)} disabled={sessionBusy} aria-label={`${t.settingsSessionRevoke}: ${session.deviceName.replaceAll('\uFFFD', '·')}`} className="shrink-0 rounded-lg px-2.5 py-2 text-xs font-semibold text-destructive transition hover:bg-destructive/10 disabled:opacity-50">{t.settingsSessionRevoke}</button>}
           </li>)}
         </ul> : <p className="mt-4 text-sm text-muted-foreground">{t.settingsSessionsEmpty}</p>}
       </div>
@@ -190,5 +190,20 @@ export function SettingsPanel({ locale, onLocaleChange, currency, onCurrencyChan
       </form>
       <button onClick={() => void onLogout()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive transition hover:bg-destructive/10"><LogOut size={16}/>{t.settingsLogout}</button>
     </section>
+    <ConfirmationDialog
+      open={pendingSessionAction !== null}
+      title={t.settingsSessionsTitle}
+      description={pendingSessionAction === 'all' ? t.settingsSessionsConfirmRevokeAll : t.settingsSessionsConfirmRevoke}
+      cancelLabel={t.financeCancel}
+      confirmLabel={pendingSessionAction === 'all' ? t.settingsSessionsRevokeAll : t.settingsSessionRevoke}
+      busy={sessionBusy}
+      onOpenChange={(open) => { if (!open) setPendingSessionAction(null) }}
+      onConfirm={() => {
+        const action = pendingSessionAction
+        setPendingSessionAction(null)
+        if (action === 'all') void revokeAllSessions()
+        else if (action) void revokeSession(action)
+      }}
+    />
   </div>
 }

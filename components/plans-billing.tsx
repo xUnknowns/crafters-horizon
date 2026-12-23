@@ -4,6 +4,7 @@ import { useState } from 'react'
 import useSWR from 'swr'
 import { ArrowRight, Check, CircleAlert, RefreshCw, X } from 'lucide-react'
 import { authApi, type AuthSnapshot } from '../lib/auth-client'
+import { ConfirmationDialog } from './confirmation-dialog'
 import { planRules, normalizePlan } from '../src/config/planRules'
 import en from '../src/locales/en.json'
 
@@ -22,6 +23,7 @@ export function PlansBilling({ t, token, locale, snapshot, onExplorePlans, onSna
   const { data: billing, error: billingError, isLoading: billingLoading, mutate: refreshBilling } = useSWR(token ? ['billing-history', token] : null, ([, session]) => authApi.billingHistory(session), { revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false, shouldRetryOnError: false })
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [pendingPlanAction, setPendingPlanAction] = useState<'cancel' | 'clear' | null>(null)
   const currentPlan = data ? normalizePlan(data.user.active_plan) : 'free'
   const rule = planRules[currentPlan]
   const profile = data?.user
@@ -100,9 +102,9 @@ export function PlansBilling({ t, token, locale, snapshot, onExplorePlans, onSna
         </div>
         <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-5">
           <button disabled={busy} onClick={onExplorePlans} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{locale === 'es' ? 'Mejorar / Cambiar plan' : 'Upgrade / Change plan'}<ArrowRight aria-hidden="true" size={15}/></button>
-          {canCancel && <button disabled={busy} onClick={() => { if (window.confirm(locale === 'es' ? '¿Cancelar tu plan al final del ciclo actual?' : 'Cancel your plan at the end of the current billing period?')) void runAction(() => authApi.cancelPlan(token)) }} className="flex h-10 items-center gap-2 rounded-xl border border-border px-3 text-sm font-medium disabled:opacity-60"><X aria-hidden="true" size={15}/>{locale === 'es' ? 'Cancelar plan' : 'Cancel plan'}</button>}
+          {canCancel && <button disabled={busy} onClick={() => setPendingPlanAction('cancel')} className="flex h-10 items-center gap-2 rounded-xl border border-border px-3 text-sm font-medium disabled:opacity-60"><X aria-hidden="true" size={15}/>{locale === 'es' ? 'Cancelar plan' : 'Cancel plan'}</button>}
           {canRenew && <button disabled={busy} onClick={() => void renewPlan()} className="flex h-10 items-center gap-2 rounded-xl border border-border px-3 text-sm font-medium disabled:opacity-60"><RefreshCw aria-hidden="true" size={15}/>{locale === 'es' ? 'Renovar plan' : 'Renew plan'}</button>}
-          {canClear && <button disabled={busy} onClick={() => void runAction(() => authApi.clearPlan(token))} className="flex h-10 items-center gap-2 rounded-xl border border-border px-3 text-sm font-medium disabled:opacity-60">{locale === 'es' ? 'Eliminar plan' : 'Clear plan'}</button>}
+          {canClear && <button disabled={busy} onClick={() => setPendingPlanAction('clear')} className="flex h-10 items-center gap-2 rounded-xl border border-border px-3 text-sm font-medium disabled:opacity-60">{locale === 'es' ? 'Eliminar plan' : 'Clear plan'}</button>}
         </div>
         {actionError && <p role="alert" className="mt-3 text-sm text-destructive">{actionError}</p>}
       </section> : <section className="rounded-2xl border border-border bg-card p-6" aria-live="polite">
@@ -122,6 +124,23 @@ export function PlansBilling({ t, token, locale, snapshot, onExplorePlans, onSna
       {!billingLoading && !billingError && (!billing?.invoices.length) && <p className="mt-1 text-sm text-muted-foreground">{t.noBilling}</p>}
       {Boolean(billing?.invoices.length) && <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[540px] text-left text-sm"><thead className="border-b border-border text-muted-foreground"><tr><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Plan' : 'Plan'}</th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Importe' : 'Amount'}</th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Fecha de compra' : 'Purchased'}</th><th className="py-3 font-medium">{locale === 'es' ? 'Renovación' : 'Renews'}</th></tr></thead><tbody>{billing?.invoices.map((invoice) => <tr key={`${invoice.purchased_at}-${invoice.plan_name}`} className="border-b border-border last:border-0"><td className="py-3 pr-4">{invoice.plan_name} <span className="text-xs text-muted-foreground">· {invoice.billing_cycle}</span></td><td className="py-3 pr-4 tabular-nums">{typeof invoice.amount === 'number' ? `$${invoice.amount.toFixed(2)} USD` : invoice.amount}</td><td className="py-3 pr-4">{new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { dateStyle: 'medium' }).format(new Date(invoice.purchased_at))}</td><td className="py-3">{invoice.renews_at ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { dateStyle: 'medium' }).format(new Date(invoice.renews_at)) : '—'}</td></tr>)}</tbody></table></div>}
     </section>
+    <ConfirmationDialog
+      open={pendingPlanAction !== null}
+      title={pendingPlanAction === 'clear' ? (locale === 'es' ? '¿Eliminar el plan?' : 'Clear your plan?') : (locale === 'es' ? '¿Cancelar el plan?' : 'Cancel your plan?')}
+      description={pendingPlanAction === 'clear'
+        ? (locale === 'es' ? 'Se quitará el plan de tu cuenta. ¿Quieres continuar?' : 'This will remove the plan from your account. Do you want to continue?')
+        : (locale === 'es' ? 'Tu plan se cancelará al final del ciclo de facturación actual.' : 'Your plan will be cancelled at the end of the current billing period.')}
+      cancelLabel={locale === 'es' ? 'Volver' : 'Go back'}
+      confirmLabel={pendingPlanAction === 'clear' ? (locale === 'es' ? 'Eliminar plan' : 'Clear plan') : (locale === 'es' ? 'Cancelar plan' : 'Cancel plan')}
+      busy={busy}
+      onOpenChange={(open) => { if (!open) setPendingPlanAction(null) }}
+      onConfirm={() => {
+        const action = pendingPlanAction
+        setPendingPlanAction(null)
+        if (action === 'cancel') void runAction(() => authApi.cancelPlan(token))
+        else if (action === 'clear') void runAction(() => authApi.clearPlan(token))
+      }}
+    />
   </section>
 }
 

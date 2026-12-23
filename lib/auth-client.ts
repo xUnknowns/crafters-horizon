@@ -1,7 +1,10 @@
+import { isTauri } from '@tauri-apps/api/core'
 import type { PlanLimits } from '../src/config/planRules'
+import { readSecureSessionToken } from './session-vault'
 
 export const API_BASE_URL = 'https://craftershorizon.ripdeath56.workers.dev'
-export const SESSION_KEY = 'ch_session_token'
+export const COOKIE_SESSION_MARKER = '__http_only_cookie_session__'
+export const SESSION_EXPIRED_EVENT = 'crafters-horizon:session-expired'
 
 export type UserProfile = {
   id: string
@@ -16,31 +19,86 @@ export type UserProfile = {
 }
 
 export type Usage = { expensesThisMonth: number; activeSubscriptions: number }
-export type AuthSnapshot = { user: UserProfile; planLimits: PlanLimits; usage: Usage }
-type AuthResponse = AuthSnapshot & { token: string; expiresAt: string }
+export type AuthSnapshot = { user: UserProfile; planLimits: PlanLimits; usage: Usage; expiresAt: string }
+export type AuthResponse = AuthSnapshot & { token?: string }
+export type DeviceSession = {
+  id: string
+  deviceName: string
+  deviceType: 'desktop' | 'browser' | 'phone' | 'tablet'
+  platform: string
+  createdAt: string
+  lastSeenAt: string
+  expiresAt: string
+  revokedAt: string | null
+  isCurrent: boolean
+  status: 'active' | 'expired' | 'revoked'
+}
 
-async function request<T>(path: string, body?: unknown, token?: string, method: 'GET' | 'POST' | 'DELETE' = body === undefined ? 'GET' : 'POST'): Promise<T> {
+export function notifySessionExpired() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+}
+
+export function createCookieSessionMarker(): string {
+  return `${COOKIE_SESSION_MARKER}:${crypto.randomUUID()}`
+}
+
+export async function resolveSessionToken(token?: string): Promise<string | undefined> {
+  if (!token || token.startsWith(COOKIE_SESSION_MARKER)) return undefined
+  return isTauri() ? (await readSecureSessionToken()) || undefined : token
+}
+
+function clientSessionHeaders(): Record<string, string> {
+  const nativeApp = isTauri()
+  const userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent
+  const rawPlatform = typeof navigator === 'undefined' ? '' : navigator.platform
+  const platform = /win/i.test(rawPlatform || userAgent) ? 'Windows'
+    : /mac|iphone|ipad/i.test(rawPlatform || userAgent) ? 'macOS'
+      : /android/i.test(userAgent) ? 'Android'
+        : /linux/i.test(rawPlatform || userAgent) ? 'Linux' : 'Unknown'
+  const browser = /Edg\//i.test(userAgent) ? 'Edge'
+    : /OPR\//i.test(userAgent) ? 'Opera'
+      : /Firefox\//i.test(userAgent) ? 'Firefox'
+        : /Chrome\//i.test(userAgent) ? 'Chrome'
+          : /Safari\//i.test(userAgent) ? 'Safari' : 'Browser'
+  const type = nativeApp ? 'desktop' : /ipad|tablet/i.test(userAgent) ? 'tablet' : /mobile|iphone|android/i.test(userAgent) ? 'phone' : 'browser'
+  return {
+    'X-Session-Transport': nativeApp ? 'native' : 'cookie',
+    'X-Device-Name': nativeApp ? `Crafters Horizon · ${platform}` : `${browser} · ${platform}`,
+    'X-Device-Type': type,
+    'X-Device-Platform': platform,
+  }
+}
+
+async function request<T>(path: string, body?: unknown, token?: string, method: 'GET' | 'POST' | 'DELETE' = body === undefined ? 'GET' : 'POST', sessionStart = false): Promise<T> {
+  const authorizationToken = await resolveSessionToken(token)
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
+    credentials: 'include',
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(authorizationToken ? { Authorization: `Bearer ${authorizationToken}` } : {}),
+      ...(!isTauri() ? { 'X-Session-Request': '1' } : {}),
+      ...(sessionStart ? clientSessionHeaders() : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const payload = await response.json().catch(() => ({}))
+  if (response.status === 401 && token) notifySessionExpired()
   if (!response.ok) throw new Error(payload.error || 'Request failed. Please try again.')
   return payload as T
 }
 
 export const authApi = {
   register: (values: { username: string; firstName: string; lastName: string; email: string; password: string }) =>
-    request<AuthResponse>('/api/auth/register', values),
-  login: (identity: string, password: string) => request<AuthResponse>('/api/auth/login', { identity: identity.trim(), password }),
-  me: (token: string) => request<AuthSnapshot>('/api/auth/me', undefined, token),
+    request<AuthResponse>('/api/auth/register', values, undefined, 'POST', true),
+  login: (identity: string, password: string) => request<AuthResponse>('/api/auth/login', { identity: identity.trim(), password }, undefined, 'POST', true),
+  me: (token: string) => request<AuthResponse>('/api/auth/me', undefined, token),
   logout: (token: string) => request<{ ok: true }>('/api/auth/logout', {}, token),
   changePassword: (token: string, currentPassword: string, newPassword: string) =>
     request<{ ok: true }>('/api/auth/password', { currentPassword, newPassword }, token),
+  sessions: (token: string) => request<{ sessions: DeviceSession[] }>('/api/auth/sessions', undefined, token),
+  revokeSession: (token: string, sessionId: string) => request<{ ok: true }>(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, undefined, token, 'DELETE'),
+  revokeAllSessions: (token: string) => request<{ ok: true }>('/api/auth/sessions/revoke-all', {}, token),
   createCheckout: (token: string, planId: string, billingCycle: NonNullable<UserProfile['billing_cycle']>) =>
     request<{ checkoutId: string; purchaseUrl: string }>('/api/checkout/create', { planId, billingCycle }, token),
   cancelPlan: (token: string) => request<{ ok: true }>('/api/subscription/plan/cancel', {}, token),

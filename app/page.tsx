@@ -14,7 +14,8 @@ import { FinanceWorkspace } from '../components/finance-workspace'
 import { FinanceApiError, financeApi, toApiDate, type ScannedReceipt } from '../lib/finance-client'
 import { amountInUsd, currencies, formatConvertedMoney, type Currency, type CurrencyRates } from '../lib/currency'
 import { useCurrencyRates } from '../lib/use-currency-rates'
-import { authApi, SESSION_KEY, type AuthSnapshot, type UserProfile } from '../lib/auth-client'
+import { authApi, createCookieSessionMarker, SESSION_EXPIRED_EVENT, type AuthSnapshot, type UserProfile } from '../lib/auth-client'
+import { deleteSecureSessionToken, readSecureSessionToken, writeSecureSessionToken } from '../lib/session-vault'
 import { PlanLimitNotice } from '../components/plan-limit-notice'
 import { PlansBilling } from '../components/plans-billing'
 import { normalizePlan, planRules, type Plan } from '../src/config/planRules'
@@ -38,7 +39,6 @@ export default function Page() {
   const [theme, setTheme] = useState<Theme>('system')
   const [today, setToday] = useState<Date | null>(null)
   const [screen, setScreen] = useState<'dashboard' | 'finance' | 'receipt' | 'subscriptions' | 'budgets' | 'plans' | 'settings' | 'notifications'>('dashboard')
-  const [plansVisit, setPlansVisit] = useState(0)
   const [plan, setPlan] = useState<Plan>('free')
   const [currency, setCurrency] = useState<Currency>('USD')
   const rates = useCurrencyRates()
@@ -48,6 +48,10 @@ export default function Page() {
   const [sessionToken, setSessionToken] = useState('')
   const [showSplash, setShowSplash] = useState(true)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [isMobile, setIsMobile] = useState(false)
+  const sidebarRef = useRef<HTMLElement | null>(null)
+  const sidebarBrandRef = useRef<HTMLButtonElement>(null)
+  const navigationToggleRef = useRef<HTMLButtonElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const t = translations[locale]
   const languageOptions: { value: Locale; label: string }[] = [
@@ -77,40 +81,114 @@ export default function Page() {
     return () => systemTheme.removeEventListener('change', applyTheme)
   }, [theme])
   useEffect(() => {
-    window.localStorage.removeItem('ch_user_profile')
-    const token = window.localStorage.getItem(SESSION_KEY)
-    if (token) setSessionToken(token)
-    else setAuthResolved(true)
+    const viewport = window.matchMedia('(max-width: 767px)')
+    const updateNavigation = () => {
+      setIsMobile(viewport.matches)
+      setSidebarCollapsed(viewport.matches)
+    }
+    updateNavigation()
+    viewport.addEventListener('change', updateNavigation)
+    return () => viewport.removeEventListener('change', updateNavigation)
+  }, [])
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    if (isTauri()) {
+      void readSecureSessionToken().then((token) => {
+        if (!active) return
+        if (token) setSessionToken(token)
+        else setAuthResolved(true)
+      }).catch(() => { if (active) setAuthResolved(true) })
+    } else {
+      setSessionToken(createCookieSessionMarker())
+    }
+    return () => { active = false }
+  }, [])
+  useEffect(() => {
+    const expireSession = () => {
+      void deleteSecureSessionToken().catch(() => undefined)
+      setSessionToken(''); setSessionExpiresAt(null); setUser(null); setAccountSnapshot(null); setPlan('free'); setAuthResolved(true)
+    }
+    window.addEventListener(SESSION_EXPIRED_EVENT, expireSession)
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, expireSession)
   }, [])
   const { data: sessionData, error: sessionError, isValidating: sessionValidating } = useSWR(
     sessionToken ? ['authenticated-user', sessionToken] : null,
     ([, token]) => authApi.me(token),
-    { revalidateOnMount: true, revalidateOnFocus: true, shouldRetryOnError: false },
+    { fallbackData: accountSnapshot ?? undefined, revalidateOnMount: !accountSnapshot, revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false, shouldRetryOnError: false },
   )
   useEffect(() => {
     if (sessionError) {
-      window.localStorage.removeItem(SESSION_KEY)
-      setSessionToken(''); setUser(null); setAccountSnapshot(null); setAuthResolved(true)
+      void deleteSecureSessionToken().catch(() => undefined)
+      setSessionToken(''); setSessionExpiresAt(null); setUser(null); setAccountSnapshot(null); setAuthResolved(true)
     } else if (sessionData?.user && !sessionValidating) {
       setUser(sessionData.user)
       setAccountSnapshot(sessionData)
+      setSessionExpiresAt(sessionData.expiresAt || null)
       setPlan(normalizePlan(sessionData.user.active_plan))
       setAuthResolved(true)
     }
   }, [sessionData, sessionError, sessionValidating])
-  const acceptAuthentication = (snapshot: AuthSnapshot, token: string) => {
-    window.localStorage.setItem(SESSION_KEY, token)
-    setSessionToken(token); setUser(snapshot.user); setAccountSnapshot(snapshot); setPlan(normalizePlan(snapshot.user.active_plan)); setAuthResolved(true)
+  useEffect(() => {
+    if (!sessionExpiresAt) return
+    const expiryTime = Date.parse(sessionExpiresAt)
+    if (!Number.isFinite(expiryTime)) return
+    let timer = 0
+    const checkExpiry = () => {
+      const remaining = expiryTime - Date.now()
+      if (remaining <= 0) {
+        window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+        return
+      }
+      timer = window.setTimeout(checkExpiry, Math.min(remaining, 2_147_000_000))
+    }
+    checkExpiry()
+    return () => window.clearTimeout(timer)
+  }, [sessionExpiresAt])
+  const acceptAuthentication = async (snapshot: AuthSnapshot, token?: string) => {
+    if (isTauri()) {
+      if (!token) throw new Error(t.authGenericError)
+      await writeSecureSessionToken(token)
+      setSessionToken(token)
+    } else {
+      setSessionToken(createCookieSessionMarker())
+    }
+    setSessionExpiresAt(snapshot.expiresAt || null)
+    setUser(snapshot.user); setAccountSnapshot(snapshot); setPlan(normalizePlan(snapshot.user.active_plan)); setAuthResolved(true)
   }
-  const logout = async () => {
-    if (sessionToken) await authApi.logout(sessionToken).catch(() => undefined)
-    window.localStorage.removeItem(SESSION_KEY)
-    setSessionToken(''); setUser(null); setAccountSnapshot(null); setPlan('free'); setScreen('dashboard')
+  const logout = async (revokeRemote = true) => {
+    if (revokeRemote && sessionToken) await authApi.logout(sessionToken).catch(() => undefined)
+    await deleteSecureSessionToken().catch(() => undefined)
+    setSessionToken(''); setSessionExpiresAt(null); setUser(null); setAccountSnapshot(null); setPlan('free'); setScreen('dashboard')
+  }
+  const closeMobileSidebar = () => {
+    setSidebarCollapsed(true)
+    window.requestAnimationFrame(() => navigationToggleRef.current?.focus())
+  }
+  const toggleNavigation = () => {
+    const nextCollapsed = !sidebarCollapsed
+    setSidebarCollapsed(nextCollapsed)
+    if (isMobile) window.requestAnimationFrame(() => (nextCollapsed ? navigationToggleRef.current : sidebarBrandRef.current)?.focus())
+  }
+  const handleMobileSidebarKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (!isMobile || sidebarCollapsed) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeMobileSidebar()
+      return
+    }
+    if (event.key !== 'Tab') return
+    const focusable = sidebarRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    if (!focusable?.length) return
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
   }
   if (!showSplash && (!authResolved || !user)) return authResolved ? <AuthScreen locale={locale} onAuthenticated={acceptAuthentication} /> : <main className="grid min-h-screen place-items-center bg-background"><Image src="/crafters-horizon-color.svg" alt="Crafters Horizon" width={72} height={72} className="size-18 animate-pulse object-contain"/></main>
   const navigate = (next: typeof screen) => {
-    if (next === 'plans') setPlansVisit((visit) => visit + 1)
     setScreen(next)
+    if (isMobile && !sidebarCollapsed) closeMobileSidebar()
   }
   const changeLocale = (next: Locale) => {
     setLocale(next)
@@ -140,8 +218,9 @@ export default function Page() {
       <div className="mt-10 h-1 w-40 overflow-hidden rounded-full bg-slate-100"><motion.div initial={{ width: '4%' }} animate={{ width: '100%' }} transition={{ duration: 1.55, ease: 'easeInOut' }} className="h-full rounded-full bg-primary"/></div>
     </motion.div>}</AnimatePresence>
     <div className="flex h-full min-h-0">
-      <aside id="app-sidebar" aria-hidden={sidebarCollapsed} inert={sidebarCollapsed} className={`flex h-full min-w-0 shrink-0 flex-col overflow-x-hidden overflow-y-auto border-r border-slate-200/80 bg-white px-4 py-4 transition-[width] duration-300 ease-in-out dark:border-zinc-800 ${sidebarCollapsed ? 'w-0 border-r-0 px-0 py-0' : 'w-[260px]'}`}>
-        <button onClick={() => navigate('dashboard')} className="flex items-center gap-3 rounded-xl px-2 pb-5 text-left transition hover:opacity-80"><Image src="/crafters-horizon-color.svg" alt="Crafters Horizon" width={54} height={54} priority className="size-[54px] shrink-0 object-contain"/><div><div className="font-semibold tracking-tight">Crafters Horizon</div><div className="text-[10px] font-medium uppercase tracking-[.12em] text-slate-400">{t.brandTagline}</div></div></button>
+      {isMobile && !sidebarCollapsed && <button type="button" aria-hidden="true" tabIndex={-1} onClick={closeMobileSidebar} className="fixed inset-0 z-40 bg-foreground/30 md:hidden"/>}
+      <aside ref={sidebarRef} id="app-sidebar" role={isMobile && !sidebarCollapsed ? 'dialog' : undefined} aria-label={isMobile && !sidebarCollapsed ? t.mainNavigation : undefined} aria-modal={isMobile && !sidebarCollapsed ? true : undefined} aria-hidden={sidebarCollapsed} inert={sidebarCollapsed} onKeyDown={handleMobileSidebarKeyDown} className={`flex h-full min-w-0 shrink-0 flex-col overflow-x-hidden overflow-y-auto border-r border-slate-200/80 bg-white px-4 py-4 transition-[width,transform] duration-300 ease-in-out dark:border-zinc-800 max-md:fixed max-md:left-0 max-md:top-0 max-md:z-50 max-md:h-dvh max-md:w-[260px] max-md:shadow-xl ${sidebarCollapsed ? 'w-0 border-r-0 px-0 py-0 max-md:w-[260px] max-md:-translate-x-full' : 'w-[260px] max-md:translate-x-0'}`}>
+        <button ref={sidebarBrandRef} onClick={() => navigate('dashboard')} className="flex items-center gap-3 rounded-xl px-2 pb-5 text-left transition hover:opacity-80"><Image src="/crafters-horizon-color.svg" alt="Crafters Horizon" width={54} height={54} priority className="size-[54px] shrink-0 object-contain"/><div><div className="font-semibold tracking-tight">Crafters Horizon</div><div className="text-[10px] font-medium uppercase tracking-[.12em] text-slate-400">{t.brandTagline}</div></div></button>
         {financeWorkspace ? <button onClick={() => navigate('dashboard')} className="mb-5 flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:-translate-y-0.5 hover:border-primary/20 hover:shadow-md active:scale-[.97]"><ArrowLeft size={16}/>{t.back}</button> : <div className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[.15em] text-slate-400">{t.workspace}</div>}
         <nav className="flex flex-col gap-1" aria-label={t.mainNavigation}>
           {financeWorkspace ? <>
@@ -164,7 +243,7 @@ export default function Page() {
       </aside>
       <main className="flex h-full min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-[72px] shrink-0 items-center justify-between border-b border-border bg-background/90 px-4 text-foreground backdrop-blur-md sm:px-7 lg:px-9">
-          <div className="flex items-center gap-3"><button aria-label={sidebarCollapsed ? t.openNavigation : t.closeNavigation} aria-expanded={!sidebarCollapsed} aria-controls="app-sidebar" title={sidebarCollapsed ? t.openNavigation : t.closeNavigation} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><span className="sr-only">{sidebarCollapsed ? t.openNavigation : t.closeNavigation}</span>{sidebarCollapsed ? <ChevronRight size={16}/> : <ChevronLeft size={16}/>}</button><div className="hidden items-center gap-2 text-xs text-slate-400 sm:flex"><span>Crafters Horizon</span><span>/</span><span className="font-medium text-slate-700">{screen === 'finance' ? t.overview : screen === 'receipt' ? t.receiptScanner : screen === 'subscriptions' ? t.subscriptions : screen === 'budgets' ? t.budgetsAnalytics : screen === 'dashboard' ? t.dashboard : screen === 'plans' ? t.plans : screen === 'notifications' ? t.notifications : t.settings}</span></div><div className="sm:hidden text-sm font-semibold">{screen === 'finance' ? t.overview : screen === 'receipt' ? t.receiptScanner : screen === 'subscriptions' ? t.subscriptions : screen === 'budgets' ? t.budgetsAnalytics : screen === 'notifications' ? t.notifications : t.dashboard}</div></div>
+          <div className="flex items-center gap-3"><button aria-label={sidebarCollapsed ? t.openNavigation : t.closeNavigation} aria-expanded={!sidebarCollapsed} aria-controls="app-sidebar" title={sidebarCollapsed ? t.openNavigation : t.closeNavigation} ref={navigationToggleRef} onClick={toggleNavigation} className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><span className="sr-only">{sidebarCollapsed ? t.openNavigation : t.closeNavigation}</span>{sidebarCollapsed ? <ChevronRight size={16}/> : <ChevronLeft size={16}/>}</button><div className="hidden items-center gap-2 text-xs text-slate-400 sm:flex"><span>Crafters Horizon</span><span>/</span><span className="font-medium text-slate-700">{screen === 'finance' ? t.overview : screen === 'receipt' ? t.receiptScanner : screen === 'subscriptions' ? t.subscriptions : screen === 'budgets' ? t.budgetsAnalytics : screen === 'dashboard' ? t.dashboard : screen === 'plans' ? t.plans : screen === 'notifications' ? t.notifications : t.settings}</span></div><div className="sm:hidden text-sm font-semibold">{screen === 'finance' ? t.overview : screen === 'receipt' ? t.receiptScanner : screen === 'subscriptions' ? t.subscriptions : screen === 'budgets' ? t.budgetsAnalytics : screen === 'notifications' ? t.notifications : screen === 'plans' ? t.plans : screen === 'settings' ? t.settings : t.dashboard}</div></div>
           <div className="flex items-center gap-2 sm:gap-3"><button onClick={() => navigate('notifications')} aria-label={t.notifications} className="rounded-xl p-2.5 text-slate-500 transition hover:bg-slate-100"><Bell size={18}/></button><div className="mx-1 h-7 border-l border-slate-200"/><CustomDropdown ariaLabel={t.settingsLanguage} value={locale} onChange={changeLocale} options={languageOptions} triggerClassName="min-h-9 px-2 text-xs" align="end" languageStyle languageHeading={locale === 'es' ? 'IDIOMA' : 'LANGUAGE'} /><button onClick={() => navigate('settings')} aria-label={`${user?.first_name} ${user?.last_name} (@${user?.username}), ${t.settings}`} className="hidden h-9 w-9 items-center justify-center rounded-full bg-primary/10 text-xs font-bold uppercase text-primary sm:flex">{`${user?.first_name?.[0] || ''}${user?.last_name?.[0] || ''}`}</button></div>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -174,7 +253,7 @@ export default function Page() {
           {screen === 'receipt' && <ReceiptScanner t={t} inputRef={inputRef} plan={plan} token={sessionToken} locale={locale} currency={currency} rates={rates} redirectToPlans={redirectToPlans} onSaved={(destination) => navigate(destination)} />}
           {screen === 'subscriptions' && <FinanceWorkspace screen="subscriptions" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'budgets' && <FinanceWorkspace screen="budgets" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
-          {screen === 'plans' && <PlansBilling t={t} token={sessionToken} locale={locale} refreshVersion={plansVisit} onExplorePlans={() => void redirectToPlans()} onSnapshotChange={(snapshot) => { setAccountSnapshot(snapshot); setUser(snapshot.user); setPlan(normalizePlan(snapshot.user.active_plan)) }} onOpenCheckout={async (url) => { if (isTauri()) await openUrl(url); else window.location.assign(url) }} />}
+          {screen === 'plans' && <PlansBilling t={t} token={sessionToken} locale={locale} snapshot={accountSnapshot} onExplorePlans={() => void redirectToPlans()} onSnapshotChange={(snapshot) => { setAccountSnapshot(snapshot); setUser(snapshot.user); setPlan(normalizePlan(snapshot.user.active_plan)) }} onOpenCheckout={async (url) => { if (isTauri()) await openUrl(url); else window.location.assign(url) }} />}
           {screen === 'settings' && user && <SettingsPanel locale={locale} onLocaleChange={changeLocale} currency={currency} onCurrencyChange={setCurrency} theme={theme} onThemeChange={setTheme} user={user} token={sessionToken} onLogout={logout} />}
           {screen === 'notifications' && <NotificationsPanel t={t} />}
         </motion.div></AnimatePresence>
@@ -185,7 +264,7 @@ export default function Page() {
 }
 
 function Dashboard({ t, currency, rates, locale, dateLabel, firstName, lastName, username, token, onFinance, onScanner, onPlans }: { t: typeof en; currency: Currency; rates: ReturnType<typeof useCurrencyRates>; locale: Locale; dateLabel: string; firstName: string; lastName: string; username: string; token: string; onFinance: () => void; onScanner: () => void; onPlans: () => void }) {
-  const { data: financeData } = useSWR(token ? ['finance-expenses', token] : null, ([, session]) => financeApi.expenses(session), { revalidateOnFocus: true, shouldRetryOnError: false })
+  const { data: financeData } = useSWR(token ? ['finance-expenses', token] : null, ([, session]) => financeApi.expenses(session), { revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false, shouldRetryOnError: false })
   const now = new Date()
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
   const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1)

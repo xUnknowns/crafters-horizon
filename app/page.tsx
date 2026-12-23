@@ -6,10 +6,10 @@ import Image from 'next/image'
 import { isTauri } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BellOff, ChevronLeft, ChevronRight, CircleHelp, CreditCard, FileUp, Filter, Globe2, Grid2X2, KeyRound, LayoutDashboard, LockKeyhole, MoreHorizontal, MonitorSmartphone, Palette, Plus, ReceiptText, Repeat2, Search, Settings, ShieldCheck, Sparkles, UserRound, Wallet, Wifi, Zap, ChartNoAxesCombined } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BellOff, ChevronLeft, ChevronRight, CircleHelp, CreditCard, FileUp, Filter, Globe2, Grid2X2, LayoutDashboard, LockKeyhole, MoreHorizontal, Plus, ReceiptText, Repeat2, Search, Settings, ShieldCheck, Sparkles, Wallet, Wifi, Zap, ChartNoAxesCombined } from 'lucide-react'
 import { CustomDropdown } from '../components/custom-dropdown'
 import { AuthScreen } from '../components/auth-screen'
-import { SettingsPanel, type SettingsSection } from '../components/settings-panel'
+import { SettingsPanel, settingsCategories, type SettingsSection } from '../components/settings-panel'
 import { FinanceWorkspace } from '../components/finance-workspace'
 import { FinanceApiError, financeApi, toApiDate, type ScannedReceipt } from '../lib/finance-client'
 import { amountInUsd, currencies, formatConvertedMoney, type Currency, type CurrencyRates } from '../lib/currency'
@@ -209,7 +209,8 @@ export default function Page() {
   const openReceiptScanner = () => navigate('receipt')
   const financeWorkspace = screen === 'finance' || screen === 'receipt' || screen === 'subscriptions' || screen === 'budgets' || screen === 'notifications'
   const settingsWorkspace = screen === 'settings'
-  const settingsSectionTitle = settingsSection === 'preferences' ? t.settingsAppearance : settingsSection === 'security' ? t.settingsSecurity : settingsSection === 'devices' ? t.settingsSessionsTitle : settingsSection === 'privacy' ? t.settingsPrivacyTitle : t.settings
+  const activeSettingsCategory = settingsCategories.find((category) => category.id === settingsSection)
+  const settingsSectionTitle = settingsSection === 'overview' || !activeSettingsCategory ? t.settings : t[activeSettingsCategory.titleKey]
 
   return <div className="h-screen overflow-hidden bg-background text-foreground">
     <AnimatePresence>{showSplash && <motion.div key="splash" initial={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .35 }} className="fixed inset-0 z-[80] flex flex-col items-center justify-center bg-white">
@@ -228,11 +229,15 @@ export default function Page() {
             <button onClick={() => navigate('subscriptions')} className={`nav-item ${screen === 'subscriptions' ? 'nav-active' : ''}`}><Repeat2 size={18}/><span>{t.subscriptions}</span></button>
             <button onClick={() => navigate('budgets')} className={`nav-item ${screen === 'budgets' ? 'nav-active' : ''}`}><ChartNoAxesCombined size={18}/><span>{t.budgetsAnalytics}</span></button>
           </> : settingsWorkspace ? <>
-            <button onClick={() => openSettings('overview')} className={`nav-item ${settingsSection === 'overview' ? 'nav-active' : ''}`}><UserRound size={18}/><span>{t.settingsOverview}</span></button>
-            <button onClick={() => openSettings('preferences')} className={`nav-item ${settingsSection === 'preferences' ? 'nav-active' : ''}`}><Palette size={18}/><span>{t.settingsAppearance}</span></button>
-            <button onClick={() => openSettings('security')} className={`nav-item ${settingsSection === 'security' ? 'nav-active' : ''}`}><KeyRound size={18}/><span>{t.settingsSecurity}</span></button>
-            <button onClick={() => openSettings('devices')} className={`nav-item ${settingsSection === 'devices' ? 'nav-active' : ''}`}><MonitorSmartphone size={18}/><span>{t.settingsSessionsTitle}</span></button>
-            <button onClick={() => openSettings('privacy')} className={`nav-item ${settingsSection === 'privacy' ? 'nav-active' : ''}`}><LockKeyhole size={18}/><span>{t.settingsPrivacyTitle}</span></button>
+            {settingsCategories.map((category) => {
+              const Icon = category.icon
+              const categoryActive = settingsSection === category.id
+              return <button key={category.id} onClick={() => openSettings(category.id)} aria-current={categoryActive ? 'page' : undefined} className={`nav-item ${categoryActive ? 'nav-active' : ''}`}>
+                <Icon size={18} aria-hidden="true"/>
+                <span className="min-w-0 flex-1 leading-snug">{t[category.titleKey]}</span>
+                {category.comingSoon && <span className="shrink-0 whitespace-nowrap rounded-md bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-500">{t.soon}</span>}
+              </button>
+            })}
           </> : <>
             <button onClick={() => navigate('dashboard')} className={`nav-item ${screen === 'dashboard' ? 'nav-active' : ''}`}><LayoutDashboard size={18}/><span>{t.dashboard}</span></button>
             <button onClick={chooseFinance} className="nav-item"><Wallet size={18}/><span>{t.finance}</span><span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary/50"/></button>
@@ -259,7 +264,7 @@ export default function Page() {
           {screen === 'subscriptions' && <FinanceWorkspace screen="subscriptions" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'budgets' && <FinanceWorkspace screen="budgets" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'plans' && <PlansBilling t={t} token={sessionToken} locale={locale} snapshot={accountSnapshot} onExplorePlans={() => void redirectToPlans()} onSnapshotChange={(snapshot) => { setAccountSnapshot(snapshot); setUser(snapshot.user); setPlan(normalizePlan(snapshot.user.active_plan)) }} onOpenCheckout={async (url) => { if (isTauri()) await openUrl(url); else window.location.assign(url) }} />}
-          {screen === 'settings' && user && <SettingsPanel section={settingsSection} onSectionChange={setSettingsSection} locale={locale} onLocaleChange={changeLocale} currency={currency} onCurrencyChange={setCurrency} theme={theme} onThemeChange={setTheme} user={user} token={sessionToken} onLogout={logout} />}
+          {screen === 'settings' && user && <SettingsPanel section={settingsSection} onSectionChange={setSettingsSection} locale={locale} onLocaleChange={changeLocale} currency={currency} onCurrencyChange={setCurrency} theme={theme} onThemeChange={setTheme} user={user} token={sessionToken} onOpenPlans={() => navigate('plans')} onLogout={logout} />}
           {screen === 'notifications' && <NotificationsPanel t={t} />}
         </motion.div></AnimatePresence>
         </div>

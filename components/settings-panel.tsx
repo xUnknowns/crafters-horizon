@@ -2,17 +2,19 @@
 
 import { FormEvent, useState } from 'react'
 import useSWR from 'swr'
-import { ArrowLeft, ChevronRight, KeyRound, Laptop, LockKeyhole, LogOut, MapPin, Monitor, MonitorSmartphone, Palette, ShieldCheck, Smartphone, Tablet, Trash2 } from 'lucide-react'
+import { ArrowLeft, Bell, Blocks, ChevronRight, Clock, CreditCard, KeyRound, Laptop, LifeBuoy, LockKeyhole, LogOut, MapPin, Monitor, MonitorSmartphone, Palette, ShieldCheck, Smartphone, Tablet, Trash2, UserRound } from 'lucide-react'
 import { authApi, type DeviceSession, type UserProfile } from '../lib/auth-client'
 import { ConfirmationDialog } from './confirmation-dialog'
 import { CustomDropdown } from './custom-dropdown'
+import { normalizePlan, planRules } from '../src/config/planRules'
 import type { Currency } from '../lib/currency'
 import en from '../src/locales/en.json'
 import es from '../src/locales/es.json'
 
 type Locale = 'en' | 'es'
 type Theme = 'default' | 'system' | 'dark'
-export type SettingsSection = 'overview' | 'preferences' | 'security' | 'devices' | 'privacy'
+export type SettingsSection = 'overview' | 'preferences' | 'notifications' | 'security' | 'privacy' | 'devices' | 'billing' | 'apps' | 'support'
+type TextKey = keyof typeof en
 type Props = {
   section: SettingsSection
   onSectionChange: (section: SettingsSection) => void
@@ -24,11 +26,95 @@ type Props = {
   onThemeChange: (theme: Theme) => void
   user: UserProfile
   token: string
+  onOpenPlans: () => void
   onLogout: (revokeRemote?: boolean) => void | Promise<void>
 }
 type Preferences = { language: Locale; currency: Currency; dateFormat: 'DD/MM/YYYY' | 'MM/DD/YYYY'; theme: Theme }
-type CategoryId = Exclude<SettingsSection, 'overview'>
+type SettingsCategory = { id: SettingsSection; icon: typeof Palette; titleKey: TextKey; descriptionKey: TextKey; comingSoon?: boolean }
+type ComingSoonOption = { titleKey: TextKey; descriptionKey: TextKey }
 const preferenceKey = 'ch_device_preferences'
+
+export const settingsCategories: SettingsCategory[] = [
+  { id: 'overview', icon: UserRound, titleKey: 'settingsOverview', descriptionKey: 'settingsOverviewDesc' },
+  { id: 'preferences', icon: Palette, titleKey: 'settingsAppearance', descriptionKey: 'settingsPreferencesDesc' },
+  { id: 'notifications', icon: Bell, titleKey: 'settingsNotificationsTitle', descriptionKey: 'settingsNotificationsDesc', comingSoon: true },
+  { id: 'security', icon: KeyRound, titleKey: 'settingsSecurity', descriptionKey: 'settingsSecurityDesc' },
+  { id: 'privacy', icon: LockKeyhole, titleKey: 'settingsPrivacyTitle', descriptionKey: 'settingsPrivacyDesc' },
+  { id: 'devices', icon: MonitorSmartphone, titleKey: 'settingsSessionsTitle', descriptionKey: 'settingsDevicesDesc' },
+  { id: 'billing', icon: CreditCard, titleKey: 'settingsBillingTitle', descriptionKey: 'settingsBillingDesc' },
+  { id: 'apps', icon: Blocks, titleKey: 'settingsAppsTitle', descriptionKey: 'settingsAppsDesc', comingSoon: true },
+  { id: 'support', icon: LifeBuoy, titleKey: 'settingsSupportTitle', descriptionKey: 'settingsSupportDesc', comingSoon: true },
+]
+
+const profileComingSoon: ComingSoonOption[] = [
+  { titleKey: 'settingsAvatar', descriptionKey: 'settingsAvatarDesc' },
+  { titleKey: 'settingsBasicProfile', descriptionKey: 'settingsBasicProfileDesc' },
+]
+
+const preferencesComingSoon: ComingSoonOption[] = [
+  { titleKey: 'settingsAccentColor', descriptionKey: 'settingsAccentColorDesc' },
+  { titleKey: 'settingsNumberFormat', descriptionKey: 'settingsNumberFormatDesc' },
+  { titleKey: 'settingsTimezone', descriptionKey: 'settingsTimezoneDesc' },
+  { titleKey: 'settingsDisplayPrefs', descriptionKey: 'settingsDisplayPrefsDesc' },
+]
+
+const notificationsComingSoon: ComingSoonOption[] = [
+  { titleKey: 'settingsNotifyInApp', descriptionKey: 'settingsNotifyInAppDesc' },
+  { titleKey: 'settingsNotifyEmail', descriptionKey: 'settingsNotifyEmailDesc' },
+  { titleKey: 'settingsNotifySubscriptions', descriptionKey: 'settingsNotifySubscriptionsDesc' },
+  { titleKey: 'settingsNotifyRenewals', descriptionKey: 'settingsNotifyRenewalsDesc' },
+  { titleKey: 'settingsNotifySecurity', descriptionKey: 'settingsNotifySecurityDesc' },
+  { titleKey: 'settingsNotifyFinance', descriptionKey: 'settingsNotifyFinanceDesc' },
+  { titleKey: 'settingsNotifySounds', descriptionKey: 'settingsNotifySoundsDesc' },
+]
+
+const securityComingSoon: ComingSoonOption[] = [
+  { titleKey: 'settingsTwoFactor', descriptionKey: 'settingsTwoFactorDesc' },
+  { titleKey: 'settingsRecoveryCodes', descriptionKey: 'settingsRecoveryCodesDesc' },
+  { titleKey: 'settingsLoginAlerts', descriptionKey: 'settingsLoginAlertsDesc' },
+  { titleKey: 'settingsNewDeviceConfirm', descriptionKey: 'settingsNewDeviceConfirmDesc' },
+  { titleKey: 'settingsAccessHistory', descriptionKey: 'settingsAccessHistoryDesc' },
+  { titleKey: 'settingsAccountRecovery', descriptionKey: 'settingsAccountRecoveryDesc' },
+]
+
+const privacyComingSoon: ComingSoonOption[] = [
+  { titleKey: 'settingsPrivacyVisibility', descriptionKey: 'settingsPrivacyVisibilityDesc' },
+  { titleKey: 'settingsPrivacyPermissions', descriptionKey: 'settingsPrivacyPermissionsDesc' },
+  { titleKey: 'settingsPrivacyImprove', descriptionKey: 'settingsPrivacyImproveDesc' },
+  { titleKey: 'settingsPrivacyPersonalization', descriptionKey: 'settingsPrivacyPersonalizationDesc' },
+  { titleKey: 'settingsPrivacyExport', descriptionKey: 'settingsPrivacyExportDesc' },
+  { titleKey: 'settingsPrivacyDelete', descriptionKey: 'settingsPrivacyDeleteDesc' },
+  { titleKey: 'settingsPrivacyFinancial', descriptionKey: 'settingsPrivacyFinancialDesc' },
+  { titleKey: 'settingsPrivacyAi', descriptionKey: 'settingsPrivacyAiDesc' },
+  { titleKey: 'settingsPrivacyLegal', descriptionKey: 'settingsPrivacyLegalDesc' },
+]
+
+const appsComingSoon: ComingSoonOption[] = [
+  { titleKey: 'settingsAppsConnected', descriptionKey: 'settingsAppsConnectedDesc' },
+  { titleKey: 'settingsAppsPermissions', descriptionKey: 'settingsAppsPermissionsDesc' },
+  { titleKey: 'settingsAppsModules', descriptionKey: 'settingsAppsModulesDesc' },
+  { titleKey: 'settingsAppsIntegrations', descriptionKey: 'settingsAppsIntegrationsDesc' },
+  { titleKey: 'settingsAppsRevoke', descriptionKey: 'settingsAppsRevokeDesc' },
+  { titleKey: 'settingsAppsKeys', descriptionKey: 'settingsAppsKeysDesc' },
+]
+
+const supportComingSoon: ComingSoonOption[] = [
+  { titleKey: 'settingsSupportHelp', descriptionKey: 'settingsSupportHelpDesc' },
+  { titleKey: 'settingsSupportReport', descriptionKey: 'settingsSupportReportDesc' },
+  { titleKey: 'settingsSupportTerms', descriptionKey: 'settingsSupportTermsDesc' },
+  { titleKey: 'settingsSupportPrivacy', descriptionKey: 'settingsSupportPrivacyDesc' },
+  { titleKey: 'settingsSupportRefunds', descriptionKey: 'settingsSupportRefundsDesc' },
+  { titleKey: 'settingsSupportCookies', descriptionKey: 'settingsSupportCookiesDesc' },
+  { titleKey: 'settingsSupportAcceptable', descriptionKey: 'settingsSupportAcceptableDesc' },
+  { titleKey: 'settingsSupportSecurity', descriptionKey: 'settingsSupportSecurityDesc' },
+  { titleKey: 'settingsSupportAiFinance', descriptionKey: 'settingsSupportAiFinanceDesc' },
+]
+
+const comingSoonSections: Partial<Record<SettingsSection, ComingSoonOption[]>> = {
+  notifications: notificationsComingSoon,
+  apps: appsComingSoon,
+  support: supportComingSoon,
+}
 
 function readPreferences(): Preferences {
   try {
@@ -54,7 +140,54 @@ function formatSessionDeviceName(name: string) {
   return normalized.replace(/ - (Windows|macOS|Apple|Android|Linux|Unknown)$/, ' · $1')
 }
 
-export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange, currency, onCurrencyChange, theme, onThemeChange, user, token, onLogout }: Props) {
+function SoonBadge({ label }: { label: string }) {
+  return <span className="shrink-0 whitespace-nowrap rounded-full border border-border bg-muted px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.08em] text-muted-foreground">{label}</span>
+}
+
+function ComingSoonOptions({ options, t }: { options: ComingSoonOption[]; t: typeof en }) {
+  return <ul className="flex flex-col divide-y divide-border">
+    {options.map((option) => <li key={option.titleKey} className="flex items-start justify-between gap-3 py-4">
+      <div className="min-w-0">
+        <p className="text-sm font-medium">{t[option.titleKey]}</p>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">{t[option.descriptionKey]}</p>
+      </div>
+      <SoonBadge label={t.soon} />
+    </li>)}
+  </ul>
+}
+
+function ComingSoonBlock({ options, t }: { options: ComingSoonOption[]; t: typeof en }) {
+  return <div className="mt-6 border-t border-border pt-5">
+    <h2 className="text-xs font-semibold uppercase tracking-[.12em] text-muted-foreground">{t.settingsComingSoonTitle}</h2>
+    <div className="mt-3 rounded-xl border border-dashed border-border bg-muted/30 px-4">
+      <ComingSoonOptions options={options} t={t} />
+    </div>
+  </div>
+}
+
+function ComingSoonNotice({ t }: { t: typeof en }) {
+  return <div className="flex items-start gap-3 rounded-xl border border-dashed border-border bg-muted/30 p-4">
+    <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Clock size={17} aria-hidden="true" /></span>
+    <div className="min-w-0">
+      <p className="text-sm font-semibold">{t.settingsComingSoonTitle}</p>
+      <p className="mt-0.5 text-sm leading-6 text-muted-foreground">{t.settingsComingSoonBody}</p>
+    </div>
+  </div>
+}
+
+function BillingLinkRow({ title, description, onClick }: { title: string; description: string; onClick: () => void }) {
+  return <li>
+    <button type="button" onClick={onClick} className="group flex w-full items-center justify-between gap-3 rounded-lg py-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="mt-1 block text-xs leading-5 text-muted-foreground">{description}</span>
+      </span>
+      <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted-foreground transition group-hover:translate-x-0.5 group-hover:text-primary" />
+    </button>
+  </li>
+}
+
+export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange, currency, onCurrencyChange, theme, onThemeChange, user, token, onOpenPlans, onLogout }: Props) {
   const t = locale === 'en' ? en : es
   const { data: sessionData, error: sessionsError, isLoading: sessionsLoading, mutate: mutateSessions } = useSWR(
     token && section === 'devices' ? ['device-sessions', token] : null,
@@ -79,12 +212,20 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
   ]
   const currencyOptions = ['USD', 'CLP', 'EUR', 'MXN'].map((value) => ({ value, label: value }))
   const dateOptions = ['DD/MM/YYYY', 'MM/DD/YYYY'].map((value) => ({ value, label: value }))
-  const categories: { id: CategoryId; title: string; description: string; icon: typeof Palette }[] = [
-    { id: 'preferences', title: t.settingsAppearance, description: t.settingsPreferencesDesc, icon: Palette },
-    { id: 'security', title: t.settingsSecurity, description: t.settingsSecurityDesc, icon: KeyRound },
-    { id: 'devices', title: t.settingsSessionsTitle, description: t.settingsDevicesDesc, icon: MonitorSmartphone },
-    { id: 'privacy', title: t.settingsPrivacyTitle, description: t.settingsPrivacyDesc, icon: LockKeyhole },
-  ]
+  const categories = settingsCategories.filter((category) => category.id !== 'overview')
+  const plan = normalizePlan(user.active_plan)
+  const planRenewsAt = user.plan_renews_at ? new Date(user.plan_renews_at) : null
+  const planRenewalTime = planRenewsAt && Number.isFinite(planRenewsAt.getTime()) ? planRenewsAt.getTime() : null
+  const planStatus = planRenewalTime !== null && planRenewalTime <= Date.now() ? 'expired' : user.plan_status
+  const planStatusLabel = planStatus === 'expired' ? t.settingsBillingStatusExpired : planStatus === 'cancelled' ? t.settingsBillingStatusCancelled : t.settingsBillingStatusActive
+  const billingCycleLabels: Record<NonNullable<UserProfile['billing_cycle']>, string> = {
+    weekly: t.settingsBillingCycleWeekly,
+    monthly: t.settingsBillingCycleMonthly,
+    quarterly: t.settingsBillingCycleQuarterly,
+    yearly: t.settingsBillingCycleYearly,
+  }
+  const billingCycleLabel = user.billing_cycle ? billingCycleLabels[user.billing_cycle] : t.settingsBillingNoCharge
+  const renewalLabel = planRenewsAt && planRenewalTime !== null ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(planRenewsAt) : '—'
 
   function update<K extends keyof Preferences>(key: K, value: Preferences[K]) {
     const next = { ...preferences, [key]: value }
@@ -196,8 +337,9 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
   </>
 
   if (section !== 'overview') {
-    const active = categories.find((category) => category.id === section) || categories[0]
+    const active = settingsCategories.find((category) => category.id === section) || settingsCategories[0]
     const ActiveIcon = active.icon
+    const comingSoonOptions = comingSoonSections[section]
     return <div className="mx-auto flex max-w-3xl flex-col gap-6">
       <div className="flex flex-col gap-4">
         <button type="button" onClick={() => onSectionChange('overview')} className="inline-flex w-fit items-center gap-1.5 rounded-lg text-xs font-semibold text-muted-foreground transition hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -207,26 +349,52 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
           <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary"><ActiveIcon size={20} aria-hidden="true" /></span>
           <div className="min-w-0">
             <p className="mb-1 text-sm font-medium text-primary">{t.settings}</p>
-            <h1 className="text-balance text-3xl font-semibold tracking-[-.04em]">{active.title}</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{active.description}</p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 className="text-balance text-3xl font-semibold tracking-[-.04em]">{t[active.titleKey]}</h1>
+              {active.comingSoon && <SoonBadge label={t.soon} />}
+            </div>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{t[active.descriptionKey]}</p>
           </div>
         </header>
       </div>
 
       <section className="rounded-2xl border border-border bg-card p-5 sm:p-6">
-        {section === 'preferences' && <div className="divide-y divide-border">
-          <div className="flex flex-col justify-between gap-2 py-4 first:pt-0 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsLanguage}</label><CustomDropdown ariaLabel={t.settingsLanguage} value={locale} onChange={(value) => update('language', value)} options={languageOptions} className={selector} languageStyle languageHeading={locale === 'es' ? 'IDIOMA' : 'LANGUAGE'} /></div>
-          <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.theme}</label><CustomDropdown ariaLabel={t.theme} value={theme} onChange={(value) => update('theme', value)} options={themeOptions} className={selector} /></div>
-          <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsCurrency}</label><CustomDropdown ariaLabel={t.settingsCurrency} value={currency} onChange={(value) => update('currency', value as Preferences['currency'])} options={currencyOptions} className={selector} /></div>
-          <div className="flex flex-col justify-between gap-2 py-4 last:pb-0 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsDateFormat}</label><CustomDropdown ariaLabel={t.settingsDateFormat} value={preferences.dateFormat} onChange={(value) => update('dateFormat', value as Preferences['dateFormat'])} options={dateOptions} className={selector} /></div>
-        </div>}
+        {section === 'preferences' && <>
+          <div className="divide-y divide-border">
+            <div className="flex flex-col justify-between gap-2 py-4 first:pt-0 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsLanguage}</label><CustomDropdown ariaLabel={t.settingsLanguage} value={locale} onChange={(value) => update('language', value)} options={languageOptions} className={selector} languageStyle languageHeading={locale === 'es' ? 'IDIOMA' : 'LANGUAGE'} /></div>
+            <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.theme}</label><CustomDropdown ariaLabel={t.theme} value={theme} onChange={(value) => update('theme', value)} options={themeOptions} className={selector} /></div>
+            <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsCurrency}</label><CustomDropdown ariaLabel={t.settingsCurrency} value={currency} onChange={(value) => update('currency', value as Preferences['currency'])} options={currencyOptions} className={selector} /></div>
+            <div className="flex flex-col justify-between gap-2 py-4 last:pb-0 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsDateFormat}</label><CustomDropdown ariaLabel={t.settingsDateFormat} value={preferences.dateFormat} onChange={(value) => update('dateFormat', value as Preferences['dateFormat'])} options={dateOptions} className={selector} /></div>
+          </div>
+          <ComingSoonBlock options={preferencesComingSoon} t={t} />
+        </>}
 
-        {section === 'security' && <form onSubmit={changePassword} className="grid gap-4 sm:grid-cols-2">
-          <label className="flex flex-col gap-1.5 text-xs font-medium">{t.settingsCurrentPassword}<input className={input} type="password" name="currentPassword" required autoComplete="current-password" maxLength={128} /></label>
-          <label className="flex flex-col gap-1.5 text-xs font-medium">{t.settingsNewPassword}<input className={input} type="password" name="newPassword" required minLength={10} autoComplete="new-password" maxLength={128} /></label>
-          <label className="flex flex-col gap-1.5 text-xs font-medium sm:col-span-2">{t.settingsConfirmPassword}<input className={input} type="password" name="confirmPassword" required minLength={10} autoComplete="new-password" maxLength={128} /></label>
-          <div className="flex flex-col-reverse items-stretch justify-between gap-3 sm:col-span-2 sm:flex-row sm:items-center"><p role="status" aria-live="polite" className="text-xs text-muted-foreground">{message}</p><button disabled={busy} className="rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-60">{busy ? t.settingsSaving : t.settingsChangePassword}</button></div>
-        </form>}
+        {section === 'security' && <>
+          <form onSubmit={changePassword} className="grid gap-4 sm:grid-cols-2">
+            <label className="flex flex-col gap-1.5 text-xs font-medium">{t.settingsCurrentPassword}<input className={input} type="password" name="currentPassword" required autoComplete="current-password" maxLength={128} /></label>
+            <label className="flex flex-col gap-1.5 text-xs font-medium">{t.settingsNewPassword}<input className={input} type="password" name="newPassword" required minLength={10} autoComplete="new-password" maxLength={128} /></label>
+            <label className="flex flex-col gap-1.5 text-xs font-medium sm:col-span-2">{t.settingsConfirmPassword}<input className={input} type="password" name="confirmPassword" required minLength={10} autoComplete="new-password" maxLength={128} /></label>
+            <div className="flex flex-col-reverse items-stretch justify-between gap-3 sm:col-span-2 sm:flex-row sm:items-center"><p role="status" aria-live="polite" className="text-xs text-muted-foreground">{message}</p><button disabled={busy} className="rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-60">{busy ? t.settingsSaving : t.settingsChangePassword}</button></div>
+          </form>
+          <ComingSoonBlock options={securityComingSoon} t={t} />
+        </>}
+
+        {section === 'privacy' && <>
+          <div className="flex flex-col gap-5">
+            <div className="flex items-start gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><ShieldCheck size={18} aria-hidden="true" /></span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold">{t.yourData}</h2>
+                <p className="mt-1 text-sm leading-6 text-muted-foreground">{t.dataNote}</p>
+              </div>
+            </div>
+            <dl className="divide-y divide-border border-t border-border">
+              <div className="py-4"><dt className="text-sm font-medium">{t.settingsPrivacyStorageTitle}</dt><dd className="mt-1 text-sm leading-6 text-muted-foreground">{t.settingsPrivacyBody}</dd></div>
+              <div className="pt-4"><dt className="text-sm font-medium">{t.settingsPrivacyAccessTitle}</dt><dd className="mt-1 text-sm leading-6 text-muted-foreground">{t.settingsPrivacyAccessBody}</dd></div>
+            </dl>
+          </div>
+          <ComingSoonBlock options={privacyComingSoon} t={t} />
+        </>}
 
         {section === 'devices' && <div className="flex flex-col gap-4">
           <div className="flex justify-end">
@@ -256,18 +424,30 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
           </ul> : <p className="text-sm text-muted-foreground">{t.settingsSessionsEmpty}</p>}
         </div>}
 
-        {section === 'privacy' && <div className="flex flex-col gap-5">
-          <div className="flex items-start gap-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><ShieldCheck size={18} aria-hidden="true" /></span>
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold">{t.yourData}</h2>
-              <p className="mt-1 text-sm leading-6 text-muted-foreground">{t.dataNote}</p>
-            </div>
-          </div>
-          <dl className="divide-y divide-border border-t border-border">
-            <div className="py-4"><dt className="text-sm font-medium">{t.settingsPrivacyStorageTitle}</dt><dd className="mt-1 text-sm leading-6 text-muted-foreground">{t.settingsPrivacyBody}</dd></div>
-            <div className="pt-4"><dt className="text-sm font-medium">{t.settingsPrivacyAccessTitle}</dt><dd className="mt-1 text-sm leading-6 text-muted-foreground">{t.settingsPrivacyAccessBody}</dd></div>
+        {section === 'billing' && <div className="flex flex-col gap-5">
+          <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
+            <div><dt className="text-xs text-muted-foreground">{t.settingsActivePlan}</dt><dd className="mt-1 text-sm font-medium">{planRules[plan].name}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">{t.settingsBillingPlanStatus}</dt><dd className="mt-1 inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{planStatusLabel}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">{t.settingsBillingCycle}</dt><dd className="mt-1 text-sm font-medium">{billingCycleLabel}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">{t.settingsBillingRenewal}</dt><dd className="mt-1 text-sm font-medium">{renewalLabel}</dd></div>
           </dl>
+          <ul className="flex flex-col divide-y divide-border border-t border-border">
+            <BillingLinkRow title={t.settingsBillingHistory} description={t.settingsBillingHistoryDesc} onClick={onOpenPlans} />
+            <BillingLinkRow title={t.settingsBillingChangePlan} description={t.settingsBillingChangePlanDesc} onClick={onOpenPlans} />
+            <BillingLinkRow title={t.settingsBillingCancel} description={t.settingsBillingCancelDesc} onClick={onOpenPlans} />
+            <li className="flex items-start justify-between gap-3 py-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{t.settingsBillingPaymentMethod}</p>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">{t.settingsBillingPaymentMethodDesc}</p>
+              </div>
+              <SoonBadge label={t.soon} />
+            </li>
+          </ul>
+        </div>}
+
+        {comingSoonOptions && <div className="flex flex-col gap-5">
+          <ComingSoonNotice t={t} />
+          <ComingSoonOptions options={comingSoonOptions} t={t} />
         </div>}
       </section>
       {dialogs}
@@ -287,8 +467,10 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
         <div><dt className="text-xs text-muted-foreground">{t.settingsUsername}</dt><dd className="mt-1 text-sm font-medium">@{user.username}</dd></div>
         <div><dt className="text-xs text-muted-foreground">{t.settingsEmail}</dt><dd className="mt-1 text-sm font-medium">{user.email}</dd></div>
         <div><dt className="text-xs text-muted-foreground">{t.settingsFullName}</dt><dd className="mt-1 text-sm font-medium">{user.first_name} {user.last_name}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">{t.settingsAccountStatus}</dt><dd className="mt-1 inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{t.settingsAccountActive}</dd></div>
         <div><dt className="text-xs text-muted-foreground">{t.settingsActivePlan}</dt><dd className="mt-1 inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{user.active_plan.replaceAll('_', ' ')}</dd></div>
       </dl>
+      <ComingSoonBlock options={profileComingSoon} t={t} />
     </section>
 
     <section aria-label={t.settings} className="grid gap-3 sm:grid-cols-2">
@@ -297,10 +479,10 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
         return <button key={category.id} type="button" onClick={() => onSectionChange(category.id)} className="group flex items-center gap-4 rounded-2xl border border-border bg-card p-4 text-left transition hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Icon size={18} aria-hidden="true" /></span>
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-semibold">{category.title}</span>
-            <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{category.description}</span>
+            <span className="block text-sm font-semibold">{t[category.titleKey]}</span>
+            <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{t[category.descriptionKey]}</span>
           </span>
-          <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted-foreground transition group-hover:translate-x-0.5 group-hover:text-primary" />
+          {category.comingSoon ? <SoonBadge label={t.soon} /> : <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted-foreground transition group-hover:translate-x-0.5 group-hover:text-primary" />}
         </button>
       })}
     </section>

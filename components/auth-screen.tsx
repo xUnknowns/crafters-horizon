@@ -7,9 +7,10 @@ import { HorizonFox, type HorizonFoxState } from './horizon-fox'
 import { authApi, type AuthSnapshot } from '../lib/auth-client'
 import en from '../src/locales/en.json'
 import es from '../src/locales/es.json'
+import ptBR from '../src/locales/pt-BR.json'
 
-type Props = { locale: 'en' | 'es'; onAuthenticated: (snapshot: AuthSnapshot, token?: string) => void | Promise<void> }
-const translations = { en, es }
+type Props = { locale: 'en' | 'es' | 'pt-BR'; onAuthenticated: (snapshot: AuthSnapshot, token?: string) => void | Promise<void> }
+const translations = { en, es, 'pt-BR': ptBR }
 
 export function AuthScreen({ locale, onAuthenticated }: Props) {
   const t = translations[locale]

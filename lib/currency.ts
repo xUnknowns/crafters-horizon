@@ -24,10 +24,10 @@ export function formatConvertedMoney(
   sourceCurrency: Currency,
   displayCurrency: Currency,
   rates: CurrencyRates,
-  locale: 'en' | 'es',
+  locale: 'en' | 'es' | 'pt-BR',
 ) {
   const converted = amountInUsd(amount, sourceCurrency, rates) * rateFor(displayCurrency, rates)
-  return new Intl.NumberFormat(locale === 'es' ? 'es-CL' : 'en-US', {
+  return new Intl.NumberFormat(locale === 'es' ? 'es-CL' : locale === 'pt-BR' ? 'pt-BR' : 'en-US', {
     style: 'currency',
     currency: displayCurrency,
     maximumFractionDigits: 2,

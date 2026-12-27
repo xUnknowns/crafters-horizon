@@ -16,7 +16,7 @@ type Props = {
   screen: FinanceScreen
   plan: string
   token: string
-  locale: 'en' | 'es'
+  locale: 'en' | 'es' | 'pt-BR'
   currency: Currency
   t: typeof en
   onUpgrade: () => void
@@ -70,11 +70,11 @@ function escapeHtml(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 }
 
-function exportExpensesPdf(expenses: Expense[], locale: 'en' | 'es') {
+function exportExpensesPdf(expenses: Expense[], locale: 'en' | 'es' | 'pt-BR') {
   const reportWindow = window.open('', '_blank')
-  if (!reportWindow) throw new Error(locale === 'es' ? 'Permite las ventanas emergentes para exportar el PDF.' : 'Allow pop-ups to export the PDF.')
-  const heading = locale === 'es' ? 'Reporte de gastos' : 'Expense report'
-  const tableHeading = locale === 'es' ? ['Comercio', 'Categoría', 'Monto', 'Moneda', 'Fecha'] : ['Merchant', 'Category', 'Amount', 'Currency', 'Date']
+  if (!reportWindow) throw new Error(locale === 'es' ? 'Permite las ventanas emergentes para exportar el PDF.' : locale === 'pt-BR' ? 'Permita pop-ups para exportar o PDF.' : 'Allow pop-ups to export the PDF.')
+  const heading = locale === 'es' ? 'Reporte de gastos' : locale === 'pt-BR' ? 'Relatório de despesas' : 'Expense report'
+  const tableHeading = locale === 'es' ? ['Comercio', 'Categoría', 'Monto', 'Moneda', 'Fecha'] : locale === 'pt-BR' ? ['Estabelecimento', 'Categoria', 'Valor', 'Moeda', 'Data'] : ['Merchant', 'Category', 'Amount', 'Currency', 'Date']
   const header = tableHeading.map((cell) => `<th>${escapeHtml(cell)}</th>`).join('')
   const rows = expenses.map((item) => `<tr><td>${escapeHtml(item.merchant)}</td><td>${escapeHtml(item.category)}</td><td>${item.amount.toFixed(2)}</td><td>${escapeHtml(item.currency)}</td><td>${escapeHtml(item.occurred_at.slice(0, 10))}</td></tr>`).join('')
   reportWindow.onload = () => reportWindow.print()
@@ -201,7 +201,7 @@ export function FinanceWorkspace({ screen, plan, token, locale, currency, t, onU
 function Overview({ t, labels, locale, currency, rates, plan, token, expenses, subscriptions, budgets, loading, error, onCreateExpense, onUpdateExpense, onDeleteExpense, onUpgrade }: {
   t: typeof en
   labels: FinanceLabels
-  locale: 'en' | 'es'
+  locale: 'en' | 'es' | 'pt-BR'
   currency: Currency
   rates: CurrencyRates
   plan: string
@@ -274,7 +274,7 @@ function Overview({ t, labels, locale, currency, rates, plan, token, expenses, s
 
   async function exportReport(format: 'csv' | 'pdf') {
     if (!planRules[normalizePlan(plan)].allowExport) {
-      setMessage(t.planExportRequired)
+      setMessage('')
       setShowUpgradeNotice(true)
       return
     }
@@ -285,8 +285,10 @@ function Overview({ t, labels, locale, currency, rates, plan, token, expenses, s
       if (format === 'csv') exportExpensesCsv(visibleExpenses)
       else exportExpensesPdf(visibleExpenses, locale)
     } catch (cause) {
-      setMessage(cause instanceof FinanceApiError && cause.message === 'FEATURE_REQUIRES_PRO' ? t.planExportRequired : cause instanceof Error ? cause.message : labels.loadError)
-      if (cause instanceof FinanceApiError && cause.upgradeRequired) setShowUpgradeNotice(true)
+      if (cause instanceof FinanceApiError && cause.upgradeRequired) {
+        setMessage('')
+        setShowUpgradeNotice(true)
+      } else setMessage(cause instanceof Error ? cause.message : labels.loadError)
     }
   }
 
@@ -313,7 +315,7 @@ function Overview({ t, labels, locale, currency, rates, plan, token, expenses, s
     <div className="grid gap-5 xl:grid-cols-[1.5fr_1fr]">
       <section className="overflow-hidden rounded-2xl border border-border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-6"><div><h2 className="font-semibold tracking-tight">{labels.recent}</h2><p className="mt-1 text-xs text-muted-foreground">{t.last30Days}</p></div><CustomDropdown ariaLabel={labels.category} value={category} onChange={setCategory} options={[{ value: 'All activity', label: t.allActivity }, ...categoriesForMenu]} triggerClassName="h-9 px-2 text-xs" /></div>
-        {visibleExpenses.length ? <div className="divide-y divide-border">{visibleExpenses.map((item) => <div key={item.id} className="flex items-center gap-3 px-5 py-3.5 sm:px-6"><span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/5 text-xs font-semibold text-primary">{item.merchant.slice(0, 1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{item.merchant}</p><p className="mt-0.5 text-xs text-muted-foreground">{item.category} · {new Date(item.occurred_at).toLocaleDateString(locale === 'es' ? 'es-CL' : 'en-US')}</p></div><div className="text-right"><p className="text-sm font-semibold">{money(item.amount, item.currency, locale)}</p><button type="button" onClick={() => setEditingExpenseId(editingExpenseId === item.id ? null : item.id)} aria-label={`${labels.edit} ${item.merchant}`} title={labels.edit} className="mt-1 mr-2 inline-flex text-muted-foreground hover:text-primary"><Pencil size={14}/></button><button onClick={() => void onDeleteExpense(item.id)} aria-label={`${labels.delete} ${item.merchant}`} className="mt-1 inline-flex text-muted-foreground hover:text-destructive"><Trash2 size={14}/></button></div></div>)}</div> : <p className="px-5 pb-6 text-sm text-muted-foreground sm:px-6">{labels.emptyExpenses}</p>}
+        {visibleExpenses.length ? <div className="divide-y divide-border">{visibleExpenses.map((item) => <div key={item.id} className="flex items-center gap-3 px-5 py-3.5 sm:px-6"><span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/5 text-xs font-semibold text-primary">{item.merchant.slice(0, 1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{item.merchant}</p><p className="mt-0.5 text-xs text-muted-foreground">{item.category} · {new Date(item.occurred_at).toLocaleDateString(locale === 'es' ? 'es-CL' : locale === 'pt-BR' ? 'pt-BR' : 'en-US')}</p></div><div className="text-right"><p className="text-sm font-semibold">{money(item.amount, item.currency, locale)}</p><button type="button" onClick={() => setEditingExpenseId(editingExpenseId === item.id ? null : item.id)} aria-label={`${labels.edit} ${item.merchant}`} title={labels.edit} className="mt-1 mr-2 inline-flex text-muted-foreground hover:text-primary"><Pencil size={14}/></button><button onClick={() => void onDeleteExpense(item.id)} aria-label={`${labels.delete} ${item.merchant}`} className="mt-1 inline-flex text-muted-foreground hover:text-destructive"><Trash2 size={14}/></button></div></div>)}</div> : <p className="px-5 pb-6 text-sm text-muted-foreground sm:px-6">{labels.emptyExpenses}</p>}
       </section>
       <div className="flex flex-col gap-5">
         <section className="rounded-2xl border border-border bg-card p-5 sm:p-6"><h2 className="font-semibold tracking-tight">{t.spendingBreakdown}</h2><p className="mt-1 text-xs text-muted-foreground">{labels.monthlySpend}: {money(totalSpent, 'USD', locale)} · {t.thisMonth}</p>{spendByCategory.length ? <div className="mt-5 flex flex-col gap-4">{spendByCategory.map(([name, amount]) => <div key={name}><div className="mb-1.5 flex justify-between gap-3 text-xs"><span className="truncate text-muted-foreground">{name}</span><span className="font-semibold">{money(amount, 'USD', locale)}</span></div><div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, totalSpent > 0 ? amount / totalSpent * 100 : 0)}%` }}/></div></div>)}</div> : <p className="mt-4 text-sm text-muted-foreground">{labels.emptyExpenses}</p>}<p className="mt-5 flex items-center gap-1.5 border-t border-border pt-4 text-xs text-muted-foreground"><ArrowDownLeft size={14}/>{labels.projection}: {money(projectedSpend, 'USD', locale)}</p></section>
@@ -352,7 +354,7 @@ function ExpenseEditor({ item, labels, currency, rates, onCancel, onSave }: {
 }
 
 function Subscriptions({ t, labels, locale, currency, rates, plan, subscriptions, loading, error, onUpgrade, onCreate, onUpdate, onDelete }: {
-  t: typeof en; labels: FinanceLabels; locale: 'en' | 'es'; plan: string; subscriptions: Subscription[]; loading: boolean; error?: Error
+  t: typeof en; labels: FinanceLabels; locale: 'en' | 'es' | 'pt-BR'; plan: string; subscriptions: Subscription[]; loading: boolean; error?: Error
   currency: Currency
   rates: CurrencyRates
   onUpgrade: () => void
@@ -416,7 +418,7 @@ function Subscriptions({ t, labels, locale, currency, rates, plan, subscriptions
     {loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={16} className="animate-spin"/>{labels.loading}</p>}
     {error && <ErrorNote message={error.message || labels.loadError}/>}{showUpgradeNotice ? <PlanLimitNotice message={message} buttonLabel={t.explorePlans} closeLabel={t.planLockedClose} onUpgrade={onUpgrade} onClose={() => setShowUpgradeNotice(false)}/> : message && <ErrorNote message={message}/>}
     {open && <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-2"><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.name}<input name="name" required maxLength={120} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<CustomDropdown name="category" ariaLabel={labels.category} value={subscriptionCategory} onChange={setSubscriptionCategory} options={categoriesForMenu} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount} ({currency})<input name="amount" type="number" min="0.01" max="1000000000" step="0.01" required className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.cycle}<CustomDropdown name="cycle" ariaLabel={labels.cycle} value={billingCycle} onChange={setBillingCycle} options={(['weekly', 'monthly', 'quarterly', 'annual'] as const).map((cycle) => ({ value: cycle, label: labels[cycle] }))} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.nextRenewal}<input name="nextBillingAt" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><div className="flex gap-2 sm:col-span-2"><button disabled={busy} className="tactile flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{busy && <LoaderCircle size={15} className="animate-spin"/>}{labels.save}</button><button type="button" onClick={() => setOpen(false)} className="h-10 rounded-xl border border-border px-4 text-sm">{labels.cancel}</button></div></form>}
-    <section className="rounded-2xl border border-border bg-card p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{t.recurringBills}</h2><p className="mt-1 text-xs text-muted-foreground">{t.nextRenewals}</p></div><span className="rounded-full bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">{money(monthlyEquivalent, 'USD', locale)} / {t.month}</span></div>{subscriptions.length ? <div className="mt-4 divide-y divide-border">{subscriptions.map((item) => { const remaining = dayDistance(item.next_billing_at); return <div key={item.id} className="flex items-center gap-3 py-4"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/5 text-sm font-semibold text-primary">{item.name.slice(0,1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{item.name}</p><p className="mt-1 text-xs text-muted-foreground">{item.category} · {labels[item.billing_cycle]}</p><p className={`mt-1 text-xs ${remaining < 0 ? 'font-medium text-rose-600' : remaining <= 7 ? 'font-medium text-amber-700' : 'text-muted-foreground'}`}>{remaining < 0 ? labels.overdueBy.replace('{days}', String(Math.abs(remaining))) : remaining === 0 ? labels.dueToday : labels.dueIn.replace('{days}', String(remaining))} · {new Date(`${item.next_billing_at.slice(0, 10)}T12:00:00`).toLocaleDateString(locale === 'es' ? 'es-CL' : 'en-US')}{remaining >= 0 && remaining <= 7 && ` · ${labels.renewalAlert}`}</p>{remaining < 0 && <button type="button" disabled={renewingId === item.id} onClick={() => void markRenewed(item)} className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-primary disabled:opacity-60"><RotateCcw size={13}/>{renewingId === item.id ? labels.loading : labels.markRenewed}</button>}</div><div className="text-right"><p className="text-sm font-semibold">{money(item.amount, item.currency, locale)}</p><button type="button" onClick={() => setEditingSubscriptionId(editingSubscriptionId === item.id ? null : item.id)} aria-label={`${labels.edit} ${item.name}`} title={labels.edit} className="mt-1 mr-2 inline-flex text-muted-foreground hover:text-primary"><Pencil size={14}/></button><button onClick={() => void onDelete(item.id)} aria-label={`${labels.delete} ${item.name}`} className="mt-1 inline-flex text-muted-foreground hover:text-destructive"><Trash2 size={14}/></button></div></div> })}</div> : <p className="mt-5 text-sm text-muted-foreground">{labels.emptySubscriptions}</p>}</section>
+    <section className="rounded-2xl border border-border bg-card p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{t.recurringBills}</h2><p className="mt-1 text-xs text-muted-foreground">{t.nextRenewals}</p></div><span className="rounded-full bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">{money(monthlyEquivalent, 'USD', locale)} / {t.month}</span></div>{subscriptions.length ? <div className="mt-4 divide-y divide-border">{subscriptions.map((item) => { const remaining = dayDistance(item.next_billing_at); return <div key={item.id} className="flex items-center gap-3 py-4"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/5 text-sm font-semibold text-primary">{item.name.slice(0,1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{item.name}</p><p className="mt-1 text-xs text-muted-foreground">{item.category} · {labels[item.billing_cycle]}</p><p className={`mt-1 text-xs ${remaining < 0 ? 'font-medium text-rose-600' : remaining <= 7 ? 'font-medium text-amber-700' : 'text-muted-foreground'}`}>{remaining < 0 ? labels.overdueBy.replace('{days}', String(Math.abs(remaining))) : remaining === 0 ? labels.dueToday : labels.dueIn.replace('{days}', String(remaining))} · {new Date(`${item.next_billing_at.slice(0, 10)}T12:00:00`).toLocaleDateString(locale === 'es' ? 'es-CL' : locale === 'pt-BR' ? 'pt-BR' : 'en-US')}{remaining >= 0 && remaining <= 7 && ` · ${labels.renewalAlert}`}</p>{remaining < 0 && <button type="button" disabled={renewingId === item.id} onClick={() => void markRenewed(item)} className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-primary disabled:opacity-60"><RotateCcw size={13}/>{renewingId === item.id ? labels.loading : labels.markRenewed}</button>}</div><div className="text-right"><p className="text-sm font-semibold">{money(item.amount, item.currency, locale)}</p><button type="button" onClick={() => setEditingSubscriptionId(editingSubscriptionId === item.id ? null : item.id)} aria-label={`${labels.edit} ${item.name}`} title={labels.edit} className="mt-1 mr-2 inline-flex text-muted-foreground hover:text-primary"><Pencil size={14}/></button><button onClick={() => void onDelete(item.id)} aria-label={`${labels.delete} ${item.name}`} className="mt-1 inline-flex text-muted-foreground hover:text-destructive"><Trash2 size={14}/></button></div></div> })}</div> : <p className="mt-5 text-sm text-muted-foreground">{labels.emptySubscriptions}</p>}</section>
     {editingSubscriptionId && subscriptions.find((item) => item.id === editingSubscriptionId) && <SubscriptionEditor key={editingSubscriptionId} item={subscriptions.find((item) => item.id === editingSubscriptionId)!} labels={labels} currency={currency} rates={rates} onCancel={() => setEditingSubscriptionId(null)} onSave={async (values) => { await onUpdate(editingSubscriptionId, values); setEditingSubscriptionId(null) }} />}
   </div>
 }
@@ -451,7 +453,7 @@ function SubscriptionEditor({ item, labels, currency, rates, onCancel, onSave }:
 }
 
 function Budgets({ t, labels, locale, currency, rates, expenses, budgets, loading, error, onSave, onUpdate, onDelete }: {
-  t: typeof en; labels: FinanceLabels; locale: 'en' | 'es'; currency: Currency; rates: CurrencyRates; expenses: Expense[]; budgets: Budget[]; loading: boolean; error?: Error
+  t: typeof en; labels: FinanceLabels; locale: 'en' | 'es' | 'pt-BR'; currency: Currency; rates: CurrencyRates; expenses: Expense[]; budgets: Budget[]; loading: boolean; error?: Error
   onSave: (values: Pick<Budget, 'category' | 'currency'> & { monthlyLimit: number }) => Promise<void>
   onUpdate: (id: string, values: Pick<Budget, 'category' | 'currency'> & { monthlyLimit: number }) => Promise<void>
   onDelete: (id: string) => Promise<void>

@@ -12,7 +12,7 @@ import en from '../src/locales/en.json'
 type Props = {
   t: typeof en
   token: string
-  locale: 'en' | 'es'
+  locale: 'en' | 'es' | 'pt-BR'
   snapshot: AuthSnapshot | null
   onExplorePlans: () => void
   onSnapshotChange: (snapshot: AuthSnapshot) => void
@@ -25,6 +25,10 @@ export function PlansBilling({ t, token, locale, snapshot, onExplorePlans, onSna
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
   const [pendingPlanAction, setPendingPlanAction] = useState<'cancel' | 'clear' | null>(null)
+  const [pendingHistoryDelete, setPendingHistoryDelete] = useState<'selected' | 'all' | null>(null)
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([])
+  const [historyBusy, setHistoryBusy] = useState(false)
+  const [historyActionError, setHistoryActionError] = useState('')
   const [lockedFeature, setLockedFeature] = useState<{ label: string; badge: string } | null>(null)
   const currentPlan = data ? normalizePlan(data.user.active_plan) : 'free'
   const rule = planRules[currentPlan]
@@ -33,16 +37,18 @@ export function PlansBilling({ t, token, locale, snapshot, onExplorePlans, onSna
   const usage = data?.usage
   const renewsAt = profile?.plan_renews_at ? new Date(profile.plan_renews_at) : null
   const isExpired = Boolean(renewsAt && renewsAt.getTime() <= Date.now()) || profile?.plan_status === 'expired'
-  const status = isExpired ? (locale === 'es' ? 'Expirado' : 'Expired') : profile?.plan_status === 'cancelled' ? (locale === 'es' ? 'Cancelado' : 'Cancelled') : (locale === 'es' ? 'Activo' : 'Active')
+  const status = isExpired ? (locale === 'es' ? 'Expirado' : locale === 'pt-BR' ? 'Expirado' : 'Expired') : profile?.plan_status === 'cancelled' ? (locale === 'es' ? 'Cancelado' : locale === 'pt-BR' ? 'Cancelado' : 'Cancelled') : (locale === 'es' ? 'Activo' : locale === 'pt-BR' ? 'Ativo' : 'Active')
   const benefits = locale === 'es'
     ? ['Gastos manuales ilimitados', rule.maxSubscriptions === Infinity ? 'Suscripciones activas ilimitadas' : `Hasta ${rule.maxSubscriptions} suscripciones activas`, rule.maxAiScans === Infinity ? 'Escaneos IA ilimitados' : `Hasta ${rule.maxAiScans} escaneos IA al mes`, t.featureBudgets, t.featureMultiCurrency, t.featureReminders, ...(planRules[currentPlan].cloudEdgeSyncEnabled ? [t.featureCloudSync] : []), ...(planRules[currentPlan].multiDeviceSyncEnabled ? [t.featureMultiDevice, t.featureExports, t.featurePrioritySupport, t.featureEarlyAccess] : [])]
-    : ['Unlimited manual expenses', rule.maxSubscriptions === Infinity ? 'Unlimited active subscriptions' : `Up to ${rule.maxSubscriptions} active subscriptions`, rule.maxAiScans === Infinity ? 'Unlimited AI scans' : `Up to ${rule.maxAiScans} AI scans per month`, t.featureBudgets, t.featureMultiCurrency, t.featureReminders, ...(planRules[currentPlan].cloudEdgeSyncEnabled ? [t.featureCloudSync] : []), ...(planRules[currentPlan].multiDeviceSyncEnabled ? [t.featureMultiDevice, t.featureExports, t.featurePrioritySupport, t.featureEarlyAccess] : [])]
+    : [(locale === 'pt-BR' ? 'Despesas manuais ilimitadas' : 'Unlimited manual expenses'), rule.maxSubscriptions === Infinity ? (locale === 'pt-BR' ? 'Assinaturas ativas ilimitadas' : 'Unlimited active subscriptions') : `Up to ${rule.maxSubscriptions} active subscriptions`, rule.maxAiScans === Infinity ? 'Unlimited AI scans' : `Up to ${rule.maxAiScans} AI scans per month`, t.featureBudgets, t.featureMultiCurrency, t.featureReminders, ...(planRules[currentPlan].cloudEdgeSyncEnabled ? [t.featureCloudSync] : []), ...(planRules[currentPlan].multiDeviceSyncEnabled ? [t.featureMultiDevice, t.featureExports, t.featurePrioritySupport, t.featureEarlyAccess] : [])]
   const expenseCount = usage?.expensesThisMonth ?? 0
   const subscriptionCount = usage?.activeSubscriptions ?? 0
   const scanCount = usage?.aiScansThisMonth ?? 0
   const expensePercent = 0
   const subscriptionPercent = rule.maxSubscriptions === Infinity ? 0 : Math.min(100, subscriptionCount / rule.maxSubscriptions * 100)
   const paidPlan = currentPlan !== 'free'
+  const invoices = billing?.invoices ?? []
+  const allInvoicesSelected = invoices.length > 0 && invoices.every((invoice) => selectedInvoiceIds.includes(invoice.id))
   const canCancel = paidPlan && !isExpired && profile?.plan_status !== 'cancelled'
   const canRenew = paidPlan && (isExpired || profile?.plan_status === 'cancelled')
   const canClear = paidPlan && (isExpired || profile?.plan_status === 'cancelled')
@@ -94,6 +100,26 @@ export function PlansBilling({ t, token, locale, snapshot, onExplorePlans, onSna
     }
   }
 
+  async function deleteBillingHistory() {
+    const deleting = pendingHistoryDelete
+    if (!deleting) return
+    const ids = deleting === 'selected' ? selectedInvoiceIds : []
+    setHistoryBusy(true)
+    setHistoryActionError('')
+    try {
+      await (deleting === 'all' ? authApi.clearBillingHistory(token) : authApi.deleteBillingHistory(token, ids))
+      const deleted = new Set(ids)
+      await refreshBilling((current) => ({ invoices: deleting === 'all' ? [] : (current?.invoices ?? []).filter((invoice) => !deleted.has(invoice.id)) }), { revalidate: false })
+      setSelectedInvoiceIds([])
+      setPendingHistoryDelete(null)
+      await refreshBilling()
+    } catch (caught) {
+      setHistoryActionError(caught instanceof Error ? caught.message : (locale === 'es' ? 'No se pudo eliminar el historial.' : 'Could not delete billing history.'))
+    } finally {
+      setHistoryBusy(false)
+    }
+  }
+
   return <section className="mx-auto max-w-4xl">
     <p className="mb-2 text-sm font-medium text-primary">{t.account}</p>
     <h1 className="text-balance text-3xl font-semibold tracking-[-.04em]">{t.plansBilling}</h1>
@@ -117,9 +143,9 @@ export function PlansBilling({ t, token, locale, snapshot, onExplorePlans, onSna
         <h2 id="current-plan-title" className="mt-4 text-xl font-semibold">{currentPlanName}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{rule.priceLabel} / {rule.billingPeriod === 'forever' ? t.planForever : rule.billingPeriod}</p>
         <dl className="mt-4 grid gap-2 border-t border-border pt-4 text-sm sm:grid-cols-2">
-          <div><dt className="text-muted-foreground">{locale === 'es' ? 'Estado' : 'Status'}</dt><dd className="font-medium">{status}</dd></div>
+          <div><dt className="text-muted-foreground">{locale === 'es' ? 'Estado' : locale === 'pt-BR' ? 'Status' : 'Status'}</dt><dd className="font-medium">{status}</dd></div>
           <div><dt className="text-muted-foreground">{locale === 'es' ? 'Ciclo de facturación' : 'Billing cycle'}</dt><dd className="font-medium">{profile?.billing_cycle ? profile.billing_cycle[0].toUpperCase() + profile.billing_cycle.slice(1) : (locale === 'es' ? 'Sin cargo' : 'No charge')}</dd></div>
-          <div className="sm:col-span-2"><dt className="text-muted-foreground">{locale === 'es' ? 'Próxima renovación' : 'Next renewal'}</dt><dd className="font-medium">{renewsAt && Number.isFinite(renewsAt.getTime()) ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { dateStyle: 'medium' }).format(renewsAt) : '—'}</dd></div>
+          <div className="sm:col-span-2"><dt className="text-muted-foreground">{locale === 'es' ? 'Próxima renovación' : 'Next renewal'}</dt><dd className="font-medium">{renewsAt && Number.isFinite(renewsAt.getTime()) ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : locale === 'pt-BR' ? 'pt-BR' : 'en-US', { dateStyle: 'medium' }).format(renewsAt) : '—'}</dd></div>
         </dl>
         <ul className="mt-5 flex flex-col gap-3 border-t border-border pt-5">
           {benefits.map((benefit) => <li key={benefit} className="flex items-start gap-2 text-sm leading-6"><Check aria-hidden="true" size={16} className="mt-1 shrink-0 text-primary"/><span>{benefit}</span></li>)}
@@ -154,7 +180,15 @@ export function PlansBilling({ t, token, locale, snapshot, onExplorePlans, onSna
       {billingLoading && <p role="status" className="mt-3 text-sm text-muted-foreground">{locale === 'es' ? 'Cargando historial…' : 'Loading billing history…'}</p>}
       {billingError && <p role="alert" className="mt-3 text-sm text-destructive">{locale === 'es' ? 'No se pudo cargar el historial de facturación.' : 'Could not load billing history.'}</p>}
       {!billingLoading && !billingError && (!billing?.invoices.length) && <p className="mt-1 text-sm text-muted-foreground">{t.noBilling}</p>}
-      {Boolean(billing?.invoices.length) && <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[540px] text-left text-sm"><thead className="border-b border-border text-muted-foreground"><tr><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Plan' : 'Plan'}</th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Importe' : 'Amount'}</th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Fecha de compra' : 'Purchased'}</th><th className="py-3 font-medium">{locale === 'es' ? 'Renovación' : 'Renews'}</th></tr></thead><tbody>{billing?.invoices.map((invoice) => <tr key={`${invoice.purchased_at}-${invoice.plan_name}`} className="border-b border-border last:border-0"><td className="py-3 pr-4">{invoice.plan_name} <span className="text-xs text-muted-foreground">· {invoice.billing_cycle}</span></td><td className="py-3 pr-4 tabular-nums">{typeof invoice.amount === 'number' ? `$${invoice.amount.toFixed(2)} USD` : invoice.amount}</td><td className="py-3 pr-4">{new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { dateStyle: 'medium' }).format(new Date(invoice.purchased_at))}</td><td className="py-3">{invoice.renews_at ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { dateStyle: 'medium' }).format(new Date(invoice.renews_at)) : '—'}</td></tr>)}</tbody></table></div>}
+      {Boolean(invoices.length) && <>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <label className="mr-auto flex items-center gap-2 text-sm"><input type="checkbox" checked={allInvoicesSelected} onChange={(event) => setSelectedInvoiceIds(event.target.checked ? invoices.map((invoice) => invoice.id) : [])}/>{locale === 'es' ? 'Seleccionar todo' : 'Select all'}</label>
+          <button type="button" disabled={!selectedInvoiceIds.length || historyBusy} onClick={() => setPendingHistoryDelete('selected')} className="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50">{locale === 'es' ? 'Eliminar seleccionadas' : 'Delete selected'}</button>
+          <button type="button" disabled={historyBusy} onClick={() => setPendingHistoryDelete('all')} className="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50">{locale === 'es' ? 'Eliminar todo' : 'Delete all'}</button>
+        </div>
+        {historyActionError && <p role="alert" className="mt-3 text-sm text-destructive">{historyActionError}</p>}
+        <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[580px] text-left text-sm"><thead className="border-b border-border text-muted-foreground"><tr><th className="w-10 py-3 pr-2 font-medium"><span className="sr-only">{locale === 'es' ? 'Seleccionar' : 'Select'}</span></th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Plan' : 'Plan'}</th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Importe' : 'Amount'}</th><th className="py-3 pr-4 font-medium">{locale === 'es' ? 'Fecha de compra' : 'Purchased'}</th><th className="py-3 font-medium">{locale === 'es' ? 'Renovación' : 'Renews'}</th></tr></thead><tbody>{invoices.map((invoice) => <tr key={invoice.id} className="border-b border-border last:border-0"><td className="py-3 pr-2"><input type="checkbox" aria-label={`${locale === 'es' ? 'Seleccionar factura' : 'Select invoice'} ${invoice.plan_name}`} checked={selectedInvoiceIds.includes(invoice.id)} onChange={(event) => setSelectedInvoiceIds((current) => event.target.checked ? [...current, invoice.id] : current.filter((id) => id !== invoice.id))}/></td><td className="py-3 pr-4">{invoice.plan_name} <span className="text-xs text-muted-foreground">· {invoice.billing_cycle}</span></td><td className="py-3 pr-4 tabular-nums">{typeof invoice.amount === 'number' ? `$${invoice.amount.toFixed(2)} USD` : invoice.amount}</td><td className="py-3 pr-4">{new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : locale === 'pt-BR' ? 'pt-BR' : 'en-US', { dateStyle: 'medium' }).format(new Date(invoice.purchased_at))}</td><td className="py-3">{invoice.renews_at ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : locale === 'pt-BR' ? 'pt-BR' : 'en-US', { dateStyle: 'medium' }).format(new Date(invoice.renews_at)) : '—'}</td></tr>)}</tbody></table></div>
+      </>}
     </section>
     {lockedFeature && <div className="fixed inset-0 z-[90] grid place-items-center bg-black/45 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setLockedFeature(null) }}>
       <section role="dialog" aria-modal="true" aria-labelledby="locked-feature-title" className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-2xl">
@@ -180,6 +214,16 @@ export function PlansBilling({ t, token, locale, snapshot, onExplorePlans, onSna
         if (action === 'cancel') void runAction(() => authApi.cancelPlan(token))
         else if (action === 'clear') void runAction(() => authApi.clearPlan(token))
       }}
+    />
+    <ConfirmationDialog
+      open={pendingHistoryDelete !== null}
+      title={pendingHistoryDelete === 'all' ? (locale === 'es' ? '¿Eliminar todo el historial?' : 'Delete all billing history?') : (locale === 'es' ? '¿Eliminar facturas seleccionadas?' : 'Delete selected invoices?')}
+      description={pendingHistoryDelete === 'all' ? (locale === 'es' ? 'Se eliminarán todas las facturas del historial.' : 'All invoices will be permanently removed from your history.') : (locale === 'es' ? `Se eliminarán ${selectedInvoiceIds.length} facturas seleccionadas.` : `${selectedInvoiceIds.length} selected invoices will be permanently removed.`)}
+      cancelLabel={locale === 'es' ? 'Volver' : 'Go back'}
+      confirmLabel={locale === 'es' ? 'Eliminar' : 'Delete'}
+      busy={historyBusy}
+      onOpenChange={(open) => { if (!open && !historyBusy) setPendingHistoryDelete(null) }}
+      onConfirm={() => void deleteBillingHistory()}
     />
   </section>
 }

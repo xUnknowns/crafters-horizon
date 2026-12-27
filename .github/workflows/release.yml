@@ -63,6 +63,13 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Verify updater signing secrets are available
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node -e "for (const name of ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']) { if (!process.env[name]) { console.error(name + ' is missing or empty'); process.exit(1); } }"
+
       - name: Build, sign, and publish release assets
         uses: tauri-apps/tauri-action@v1
         env:

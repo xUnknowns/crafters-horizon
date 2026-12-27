@@ -1,1 +1,0 @@
-ALTER TABLE users ADD COLUMN ai_scans_month TEXT NOT NULL DEFAULT '';

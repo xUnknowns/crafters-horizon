@@ -1,4 +1,7 @@
 *.tsbuildinfo
 
+# Keep Worker source and D1 migrations out of the repository.
+cloudflare/
+
 /worker.js
 /migrations-sessions.sql

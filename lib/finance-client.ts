@@ -96,6 +96,8 @@ async function request<T>(path: string, token: string, method: 'GET' | 'POST' | 
 export const financeApi = {
   rates: fetchCurrencyRates,
   scanReceipt: (token: string, image: string) => request<ScannedReceipt>('/api/receipts/scan', token, 'POST', { image }),
+  authorizeExport: (token: string) => request<{ ok: true }>('/api/exports/authorize', token, 'POST', {}),
+  authorizeSync: (token: string, feature: 'cloudEdgeSync' | 'multiDeviceSync') => request<{ ok: true; feature: string }>('/api/sync/authorize', token, 'POST', { feature }),
   expenses: (token: string) => request<{ expenses: Expense[] }>('/api/expenses?limit=200', token, 'GET'),
   createExpense: (token: string, values: Omit<Expense, 'id' | 'occurred_at'> & { occurredAt: string }) =>
     request<Expense>('/api/expenses', token, 'POST', values),

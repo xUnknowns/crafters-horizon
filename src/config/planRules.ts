@@ -1,59 +1,17 @@
 export const planRules = {
-  free: {
-    name: 'Free Trial Tier',
-    finance: true,
-    priceLabel: '$0',
-    billingPeriod: 'no charge',
-    maxExpenses: 15,
-    maxSubscriptions: 2,
-    allowAiScan: false,
-    allowExport: false,
-  },
-  finance_starter: {
-    name: 'Finance Starter',
-    finance: true,
-    priceLabel: 'From $1.29',
-    billingPeriod: 'week',
-    maxExpenses: 500,
-    maxSubscriptions: 50,
-    allowAiScan: true,
-    allowExport: true,
-  },
-  finance_pro: {
-    name: 'Finance Pro',
-    finance: true,
-    priceLabel: 'From $1.99',
-    billingPeriod: 'week',
-    maxExpenses: 5000,
-    maxSubscriptions: 250,
-    allowAiScan: true,
-    allowExport: true,
-  },
-  finance_plus: {
-    name: 'Finance Plus',
-    finance: true,
-    priceLabel: 'From $2.99',
-    billingPeriod: 'week',
-    maxExpenses: 15000,
-    maxSubscriptions: 500,
-    allowAiScan: true,
-    allowExport: true,
-  },
-  finance_max: {
-    name: 'Finance Max',
-    finance: true,
-    priceLabel: 'From $4.49',
-    billingPeriod: 'week',
-    maxExpenses: 60000,
-    maxSubscriptions: 1000,
-    allowAiScan: true,
-    allowExport: true,
-  },
+  free: { name: 'Free', finance: true, priceLabel: '$0', billingPeriod: 'forever', manualExpensesLimit: null, activeSubscriptionsLimit: 5, aiReceiptScansPerMonthLimit: 5, budgetsAndAnalyticsEnabled: true, multiCurrencyEnabled: true, desktopRenewalRemindersEnabled: true, cloudEdgeSyncEnabled: false, multiDeviceSyncEnabled: false, canExportReportsCsvPdf: false, prioritySupport: false, earlyAccessFinance: false, maxExpenses: Infinity, maxSubscriptions: 5, maxAiScans: 5, allowAiScan: true, allowExport: false },
+  starter: { name: 'Finance Starter', finance: true, priceLabel: '$4.99', billingPeriod: 'month', manualExpensesLimit: null, activeSubscriptionsLimit: null, aiReceiptScansPerMonthLimit: 30, budgetsAndAnalyticsEnabled: true, multiCurrencyEnabled: true, desktopRenewalRemindersEnabled: true, cloudEdgeSyncEnabled: true, multiDeviceSyncEnabled: false, canExportReportsCsvPdf: false, prioritySupport: false, earlyAccessFinance: false, maxExpenses: Infinity, maxSubscriptions: Infinity, maxAiScans: 30, allowAiScan: true, allowExport: false },
+  pro: { name: 'Finance Pro', finance: true, priceLabel: '$9.99', billingPeriod: 'month', manualExpensesLimit: null, activeSubscriptionsLimit: null, aiReceiptScansPerMonthLimit: null, budgetsAndAnalyticsEnabled: true, multiCurrencyEnabled: true, desktopRenewalRemindersEnabled: true, cloudEdgeSyncEnabled: true, multiDeviceSyncEnabled: true, canExportReportsCsvPdf: true, prioritySupport: true, earlyAccessFinance: true, maxExpenses: Infinity, maxSubscriptions: Infinity, maxAiScans: Infinity, allowAiScan: true, allowExport: true },
 } as const
 
 export type Plan = keyof typeof planRules
 export type PlanLimits = (typeof planRules)[Plan]
 
+const planAliases: Record<string, Plan> = {
+  free: 'free', trial: 'free', starter: 'starter', finance_starter: 'starter',
+  pro: 'pro', finance_pro: 'pro', plus: 'pro', max: 'pro', finance_plus: 'pro', finance_max: 'pro',
+}
+
 export function normalizePlan(value: string | null | undefined): Plan {
-  return value && Object.hasOwn(planRules, value) ? value as Plan : 'free'
+  return value ? planAliases[value.toLowerCase()] || 'free' : 'free'
 }

@@ -17,7 +17,7 @@ export type UserProfile = {
   plan_renews_at: string | null
 }
 
-export type Usage = { expensesThisMonth: number; activeSubscriptions: number }
+export type Usage = { expensesThisMonth: number; activeSubscriptions: number; aiScansThisMonth: number }
 export type AuthSnapshot = { user: UserProfile; planLimits: PlanLimits; usage: Usage; expiresAt: string }
 export type AuthResponse = AuthSnapshot & { token?: string }
 export type DeviceSession = {

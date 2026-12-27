@@ -211,7 +211,7 @@ export default function Page() {
   }
   const chooseFinance = () => navigate('finance')
   const openReceiptScanner = () => navigate('receipt')
-  const financeWorkspace = screen === 'finance' || screen === 'receipt' || screen === 'subscriptions' || screen === 'budgets' || screen === 'notifications'
+  const financeWorkspace = screen === 'finance' || screen === 'receipt' || screen === 'subscriptions' || screen === 'budgets'
   const settingsWorkspace = screen === 'settings'
   const activeSettingsCategory = settingsCategories.find((category) => category.id === settingsSection)
   const settingsSectionTitle = settingsSection === 'overview' || !activeSettingsCategory ? t.settings : t[activeSettingsCategory.titleKey]

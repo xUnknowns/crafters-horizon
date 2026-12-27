@@ -274,7 +274,7 @@ function Overview({ t, labels, locale, currency, rates, plan, token, expenses, s
 
   async function exportReport(format: 'csv' | 'pdf') {
     if (!planRules[normalizePlan(plan)].allowExport) {
-      setMessage('')
+      setMessage(t.planExportRequired)
       setShowUpgradeNotice(true)
       return
     }
@@ -286,7 +286,7 @@ function Overview({ t, labels, locale, currency, rates, plan, token, expenses, s
       else exportExpensesPdf(visibleExpenses, locale)
     } catch (cause) {
       if (cause instanceof FinanceApiError && cause.upgradeRequired) {
-        setMessage('')
+        setMessage(t.planExportRequired)
         setShowUpgradeNotice(true)
       } else setMessage(cause instanceof Error ? cause.message : labels.loadError)
     }

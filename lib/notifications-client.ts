@@ -15,10 +15,12 @@ export type NotificationPlan = 'free' | 'starter' | 'pro'
 
 const LOCAL_HISTORY_PREFIX = 'ch_notifications_history:'
 const NATIVE_SEEN_PREFIX = 'ch_notifications_native_seen:'
+const DISMISSED_PREFIX = 'ch_notifications_dismissed:'
 const ALLOWED_TYPES = new Set<NotificationType>(['subscription_due', 'subscription_overdue', 'plan_renewal', 'budget_warning', 'budget_limit'])
 
 function localHistoryKey(userId: string) { return `${LOCAL_HISTORY_PREFIX}${userId}` }
 function nativeSeenKey(userId: string) { return `${NATIVE_SEEN_PREFIX}${userId}` }
+function dismissedKey(userId: string) { return `${DISMISSED_PREFIX}${userId}` }
 function loadLocalHistory(userId: string): NotificationRecord[] {
   try {
     const value: unknown = JSON.parse(window.localStorage.getItem(localHistoryKey(userId)) || '[]')
@@ -27,6 +29,15 @@ function loadLocalHistory(userId: string): NotificationRecord[] {
 }
 function saveLocalHistory(userId: string, records: NotificationRecord[]) {
   try { window.localStorage.setItem(localHistoryKey(userId), JSON.stringify(records)) } catch { /* Storage may be unavailable or full. */ }
+}
+function loadDismissedIds(userId: string) {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(dismissedKey(userId)) || '[]')
+    return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [])
+  } catch { return new Set<string>() }
+}
+function saveDismissedIds(userId: string, ids: Set<string>) {
+  try { window.localStorage.setItem(dismissedKey(userId), JSON.stringify([...ids].slice(-1000))) } catch { /* Dismissals remain best-effort if storage is unavailable. */ }
 }
 function isNotificationRecord(value: unknown): value is NotificationRecord {
   if (!value || typeof value !== 'object') return false
@@ -52,14 +63,31 @@ export async function checkNotifications(token: string): Promise<{ notifications
   return { ...result, notifications: result.notifications.filter(isNotificationRecord) }
 }
 
+export function saveNotificationHistory(userId: string, records: NotificationRecord[]) {
+  saveLocalHistory(userId, records)
+}
+
 export function getFreeHistory(userId: string, candidates: NotificationRecord[]) {
   const old = loadLocalHistory(userId)
-  const byId = new Map(old.map((record) => [record.id, record]))
+  const dismissed = loadDismissedIds(userId)
+  const byId = new Map(old.filter((record) => !dismissed.has(record.id)).map((record) => [record.id, record]))
   for (const candidate of candidates) {
+    if (dismissed.has(candidate.id)) continue
     const saved = byId.get(candidate.id)
     byId.set(candidate.id, saved ? { ...candidate, read_at: saved.read_at } : candidate)
   }
   const records = [...byId.values()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+  saveLocalHistory(userId, records)
+  return records
+}
+
+export function deleteLocalNotifications(userId: string, ids?: string[]) {
+  const old = loadLocalHistory(userId)
+  const deleting = ids ? new Set(ids) : new Set(old.map((record) => record.id))
+  const records = old.filter((record) => !deleting.has(record.id))
+  const dismissed = loadDismissedIds(userId)
+  deleting.forEach((id) => dismissed.add(id))
+  saveDismissedIds(userId, dismissed)
   saveLocalHistory(userId, records)
   return records
 }
@@ -74,6 +102,10 @@ export function markFreeRead(userId: string, ids: string[]) {
 
 export async function markPaidRead(token: string, ids: string[]) {
   await authorizedPost<{ ok: true }>('/api/notifications/read', token, { ids })
+}
+
+export async function deletePaidNotifications(token: string, ids?: string[]) {
+  await authorizedPost<{ ok: true }>('/api/notifications/delete', token, ids ? { ids } : { all: true })
 }
 
 export async function sendNativeNotifications(userId: string, records: NotificationRecord[]) {

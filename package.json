@@ -1,6 +1,6 @@
 {
   "name": "my-project",
-  "version": "1.5.0",
+  "version": "2.0.0",
   "private": true,
   "packageManager": "pnpm@12.3.4",
   "scripts": {
@@ -11,7 +11,10 @@
   "dependencies": {
     "@base-ui/react": "^1.5.0",
     "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-notification": "^2.8.1",
     "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@vercel/analytics": "1.6.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

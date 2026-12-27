@@ -427,5 +427,20 @@
   "planLockedBody": "Choose a plan to unlock this feature.",
   "planLockedClose": "Close",
   "syncFeatureError": "This sync feature is not included in your current plan.",
-  "planAiLimitCounter": "{count} / {limit} AI scans this month"
+  "planAiLimitCounter": "{count} / {limit} AI scans this month",
+  "notificationsLoading": "Checking your notification history…",
+  "notificationsError": "We couldn’t refresh notifications. Your saved history is still available.",
+  "notificationsRetry": "Try again",
+  "notificationsMarkAllRead": "Mark all as read",
+  "notificationsMarkRead": "Mark as read",
+  "notificationsUnread": "Unread",
+  "notificationsRead": "Read",
+  "notificationsLocalNote": "Free notification history and read status are stored only on this device.",
+  "notificationsSyncNote": "Notification history and read status sync across your devices.",
+  "notificationsDesktopNote": "Desktop alerts appear while the app is running; notifications are not delivered while it is fully closed.",
+  "notificationsTypeSubscriptionDue": "Subscription due",
+  "notificationsTypeSubscriptionOverdue": "Subscription overdue",
+  "notificationsTypePlanRenewal": "Plan renewal",
+  "notificationsTypeBudgetWarning": "Budget warning",
+  "notificationsTypeBudgetLimit": "Budget limit"
 }

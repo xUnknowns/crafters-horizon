@@ -427,5 +427,20 @@
   "planLockedBody": "Elige un plan para desbloquear esta función.",
   "planLockedClose": "Cerrar",
   "syncFeatureError": "Esta función de sincronización no está incluida en tu plan actual.",
-  "planAiLimitCounter": "{count} / {limit} escaneos IA este mes"
+  "planAiLimitCounter": "{count} / {limit} escaneos IA este mes",
+  "notificationsLoading": "Comprobando el historial de notificaciones…",
+  "notificationsError": "No se pudieron actualizar las notificaciones. El historial guardado sigue disponible.",
+  "notificationsRetry": "Reintentar",
+  "notificationsMarkAllRead": "Marcar todas como leídas",
+  "notificationsMarkRead": "Marcar como leída",
+  "notificationsUnread": "Sin leer",
+  "notificationsRead": "Leída",
+  "notificationsLocalNote": "El historial y el estado de lectura del plan Gratis se guardan solo en este dispositivo.",
+  "notificationsSyncNote": "El historial y el estado de lectura se sincronizan entre tus dispositivos.",
+  "notificationsDesktopNote": "Las alertas de escritorio aparecen mientras la aplicación está abierta; no se envían cuando está completamente cerrada.",
+  "notificationsTypeSubscriptionDue": "Suscripción por vencer",
+  "notificationsTypeSubscriptionOverdue": "Suscripción vencida",
+  "notificationsTypePlanRenewal": "Renovación del plan",
+  "notificationsTypeBudgetWarning": "Aviso de presupuesto",
+  "notificationsTypeBudgetLimit": "Límite de presupuesto"
 }

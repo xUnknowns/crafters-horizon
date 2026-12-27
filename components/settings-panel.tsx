@@ -5,13 +5,15 @@ import useSWR, { mutate } from 'swr'
 import { ArrowLeft, Bell, Blocks, ChevronRight, Clock, CreditCard, KeyRound, Laptop, LifeBuoy, LockKeyhole, LogOut, MapPin, Monitor, MonitorSmartphone, Palette, ShieldCheck, Smartphone, Tablet, Trash2, UserPen, UserRound } from 'lucide-react'
 import { authApi, type DeviceSession, type UserProfile } from '../lib/auth-client'
 import { ConfirmationDialog } from './confirmation-dialog'
+import { UpdaterControl } from './updater-control'
 import { CustomDropdown } from './custom-dropdown'
 import { normalizePlan, planRules } from '../src/config/planRules'
 import type { Currency } from '../lib/currency'
 import en from '../src/locales/en.json'
 import es from '../src/locales/es.json'
+import ptBR from '../src/locales/pt-BR.json'
 
-type Locale = 'en' | 'es'
+type Locale = 'en' | 'es' | 'pt-BR'
 type Theme = 'default' | 'system' | 'dark'
 export type SettingsSection = 'overview' | 'profile' | 'preferences' | 'notifications' | 'security' | 'privacy' | 'devices' | 'billing' | 'apps' | 'support'
 type TextKey = keyof typeof en
@@ -116,7 +118,7 @@ function readPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem(preferenceKey) || '{}')
     return {
-      language: saved.language === 'es' ? 'es' : 'en',
+      language: saved.language === 'es' || saved.language === 'pt-BR' ? saved.language : 'en',
       currency: ['USD', 'CLP', 'EUR', 'MXN'].includes(saved.currency) ? saved.currency : 'USD',
       dateFormat: saved.dateFormat === 'DD/MM/YYYY' ? 'DD/MM/YYYY' : 'MM/DD/YYYY',
       theme: saved.theme === 'dark' || saved.theme === 'default' ? saved.theme : 'system',
@@ -184,7 +186,7 @@ function SettingLinkRow({ title, description, onClick }: { title: string; descri
 }
 
 export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange, currency, onCurrencyChange, theme, onThemeChange, user, token, onOpenPlans, onLogout }: Props) {
-  const t = locale === 'en' ? en : es
+  const t = locale === 'en' ? en : locale === 'es' ? es : ptBR
   const { data: sessionData, error: sessionsError, isLoading: sessionsLoading, mutate: mutateSessions } = useSWR(
     token && section === 'devices' ? ['device-sessions', token] : null,
     ([, session]) => authApi.sessions(session),
@@ -200,8 +202,9 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
   const [busy, setBusy] = useState(false)
   const [sessionBusy, setSessionBusy] = useState(false)
   const languageOptions = [
-    { value: 'en' as const, label: locale === 'en' ? t.languageEnglishInEnglish : t.languageEnglishInSpanish },
-    { value: 'es' as const, label: locale === 'en' ? t.languageSpanishInEnglish : t.languageSpanishInSpanish },
+    { value: 'en' as const, label: locale === 'es' ? 'Inglés' : locale === 'pt-BR' ? 'Inglês' : t.languageEnglishInEnglish },
+    { value: 'es' as const, label: locale === 'es' ? 'Español' : locale === 'pt-BR' ? 'Espanhol' : t.languageSpanishInEnglish },
+    { value: 'pt-BR' as const, label: locale === 'es' ? 'Portugués (Brasil)' : 'Português (Brasil)' },
   ]
   const themeOptions = [
     { value: 'default' as const, label: t.themeDefault },
@@ -380,12 +383,13 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
       <section className="rounded-2xl border border-border bg-card p-5 sm:p-6">
         {section === 'preferences' && <>
           <div className="divide-y divide-border">
-            <div className="flex flex-col justify-between gap-2 py-4 first:pt-0 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsLanguage}</label><CustomDropdown ariaLabel={t.settingsLanguage} value={locale} onChange={(value) => update('language', value)} options={languageOptions} className={selector} languageStyle languageHeading={locale === 'es' ? 'IDIOMA' : 'LANGUAGE'} /></div>
+            <div className="flex flex-col justify-between gap-2 py-4 first:pt-0 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsLanguage}</label><CustomDropdown ariaLabel={t.settingsLanguage} value={locale} onChange={(value) => update('language', value)} options={languageOptions} className={selector} languageStyle languageHeading={locale === 'es' ? 'IDIOMA' : locale === 'pt-BR' ? 'IDIOMA' : 'LANGUAGE'} /></div>
             <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.theme}</label><CustomDropdown ariaLabel={t.theme} value={theme} onChange={(value) => update('theme', value)} options={themeOptions} className={selector} /></div>
             <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsCurrency}</label><CustomDropdown ariaLabel={t.settingsCurrency} value={currency} onChange={(value) => update('currency', value as Preferences['currency'])} options={currencyOptions} className={selector} /></div>
             <div className="flex flex-col justify-between gap-2 py-4 last:pb-0 sm:flex-row sm:items-center"><label className="text-sm font-medium">{t.settingsDateFormat}</label><CustomDropdown ariaLabel={t.settingsDateFormat} value={preferences.dateFormat} onChange={(value) => update('dateFormat', value as Preferences['dateFormat'])} options={dateOptions} className={selector} /></div>
           </div>
           <ComingSoonBlock options={preferencesComingSoon} t={t} />
+          <div className="mt-5 border-t border-border pt-5"><h3 className="mb-3 text-sm font-semibold">{locale === 'es' ? 'Actualizaciones de la aplicación' : locale === 'pt-BR' ? 'Atualizações do aplicativo' : 'Application updates'}</h3><UpdaterControl locale={locale} /></div>
         </>}
 
         {section === 'profile' && <>

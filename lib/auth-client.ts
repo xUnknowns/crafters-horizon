@@ -102,5 +102,7 @@ export const authApi = {
   cancelPlan: (token: string) => request<{ ok: true }>('/api/subscription/plan/cancel', {}, token),
   renewPlan: (token: string) => request<{ checkoutId: string; purchaseUrl: string }>('/api/subscription/plan/renew', {}, token),
   clearPlan: (token: string) => request<{ ok: true }>('/api/subscription/plan', undefined, token, 'DELETE'),
-  billingHistory: (token: string) => request<{ invoices: { plan_name: string; amount: number | string; purchased_at: string; renews_at: string | null; billing_cycle: string }[] }>('/api/billing/history', undefined, token),
+  billingHistory: (token: string) => request<{ invoices: { id: string; plan_name: string; amount: number | string; purchased_at: string; renews_at: string | null; billing_cycle: string }[] }>('/api/billing/history', undefined, token),
+  deleteBillingHistory: (token: string, ids: string[]) => request<{ ok: true }>('/api/billing/history', { ids }, token, 'DELETE'),
+  clearBillingHistory: (token: string) => request<{ ok: true }>('/api/billing/history', undefined, token, 'DELETE'),
 }

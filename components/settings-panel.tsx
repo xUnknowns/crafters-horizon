@@ -212,6 +212,7 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
   const dateOptions = ['DD/MM/YYYY', 'MM/DD/YYYY'].map((value) => ({ value, label: value }))
   const categories = settingsCategories.filter((category) => category.id !== 'overview')
   const plan = normalizePlan(user.active_plan)
+  const planName = plan === 'free' ? t.planFreeName : plan === 'starter' ? t.planStarterName : t.planProName
   const planRenewsAt = user.plan_renews_at ? new Date(user.plan_renews_at) : null
   const planRenewalTime = planRenewsAt && Number.isFinite(planRenewsAt.getTime()) ? planRenewsAt.getTime() : null
   const planStatus = planRenewalTime !== null && planRenewalTime <= Date.now() ? 'expired' : user.plan_status
@@ -504,7 +505,7 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
         <div><dt className="text-xs text-muted-foreground">{t.settingsEmail}</dt><dd className="mt-1 text-sm font-medium">{user.email}</dd></div>
         <div><dt className="text-xs text-muted-foreground">{t.settingsFullName}</dt><dd className="mt-1 text-sm font-medium">{user.first_name} {user.last_name}</dd></div>
         <div><dt className="text-xs text-muted-foreground">{t.settingsAccountStatus}</dt><dd className="mt-1 inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{t.settingsAccountActive}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">{t.settingsActivePlan}</dt><dd className="mt-1 inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{user.active_plan.replaceAll('_', ' ')}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">{t.settingsActivePlan}</dt><dd className="mt-1 inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{planName}</dd></div>
       </dl>
       <ul className="mt-6 flex flex-col divide-y divide-border border-t border-border">
         <SettingLinkRow title={t.settingsAvatar} description={t.settingsAvatarDesc} onClick={() => onSectionChange('profile')} />

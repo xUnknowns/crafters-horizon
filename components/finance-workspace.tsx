@@ -124,6 +124,7 @@ export function FinanceWorkspace({ screen, plan, token, locale, currency, t, onU
       currency={currency}
       rates={rates}
       plan={plan}
+      token={token}
       expenses={expensesQuery.data?.expenses || []}
       subscriptions={subscriptionsQuery.data?.subscriptions || []}
       budgets={budgetsQuery.data?.budgets || []}
@@ -197,13 +198,14 @@ export function FinanceWorkspace({ screen, plan, token, locale, currency, t, onU
   />
 }
 
-function Overview({ t, labels, locale, currency, rates, plan, expenses, subscriptions, budgets, loading, error, onCreateExpense, onUpdateExpense, onDeleteExpense, onUpgrade }: {
+function Overview({ t, labels, locale, currency, rates, plan, token, expenses, subscriptions, budgets, loading, error, onCreateExpense, onUpdateExpense, onDeleteExpense, onUpgrade }: {
   t: typeof en
   labels: FinanceLabels
   locale: 'en' | 'es'
   currency: Currency
   rates: CurrencyRates
   plan: string
+  token: string
   expenses: Expense[]
   subscriptions: Subscription[]
   budgets: Budget[]
@@ -270,7 +272,7 @@ function Overview({ t, labels, locale, currency, rates, plan, expenses, subscrip
     } finally { setBusy(false) }
   }
 
-  function exportReport(format: 'csv' | 'pdf') {
+  async function exportReport(format: 'csv' | 'pdf') {
     if (!planRules[normalizePlan(plan)].allowExport) {
       setMessage(t.planExportRequired)
       setShowUpgradeNotice(true)
@@ -279,21 +281,23 @@ function Overview({ t, labels, locale, currency, rates, plan, expenses, subscrip
     setShowUpgradeNotice(false)
     setMessage('')
     try {
+      await financeApi.authorizeExport(token)
       if (format === 'csv') exportExpensesCsv(visibleExpenses)
       else exportExpensesPdf(visibleExpenses, locale)
     } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : labels.loadError)
+      setMessage(cause instanceof FinanceApiError && cause.message === 'FEATURE_REQUIRES_PRO' ? t.planExportRequired : cause instanceof Error ? cause.message : labels.loadError)
+      if (cause instanceof FinanceApiError && cause.upgradeRequired) setShowUpgradeNotice(true)
     }
   }
 
   return <div className="flex flex-col gap-7">
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
       <SectionHeading eyebrow={t.financeLabel} title={t.moneyOverview} description={t.moneySub}/>
-      <div className="flex flex-wrap gap-2"><button onClick={() => exportReport('csv')} className="flex h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground">{t.financeExportCsv}</button><button onClick={() => exportReport('pdf')} className="flex h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground">{t.financeExportPdf}</button><button onClick={() => setShowForm((value) => !value)} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-sm"><Plus size={15}/>{labels.addExpense}</button></div>
+      <div className="flex flex-wrap gap-2"><button onClick={() => void exportReport('csv')} className="flex h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground">{t.financeExportCsv}{!planRules[normalizePlan(plan)].allowExport && <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">{t.exportProBadge}</span>}</button><button onClick={() => void exportReport('pdf')} className="flex h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground">{t.financeExportPdf}{!planRules[normalizePlan(plan)].allowExport && <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">{t.exportProBadge}</span>}</button><button onClick={() => setShowForm((value) => !value)} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-sm"><Plus size={15}/>{labels.addExpense}</button></div>
     </div>
     {loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={16} className="animate-spin"/>{labels.loading}</p>}
     {error && <ErrorNote message={error instanceof FinanceApiError && error.status === 500 ? `${labels.loadError} ${labels.schemaNote}` : error.message || labels.loadError}/>}
-    {showUpgradeNotice ? <PlanLimitNotice message={message} buttonLabel={t.explorePlans} onUpgrade={onUpgrade}/> : message && <ErrorNote message={message}/>}
+    {showUpgradeNotice ? <PlanLimitNotice message={message} buttonLabel={t.explorePlans} closeLabel={t.planLockedClose} onUpgrade={onUpgrade} onClose={() => setShowUpgradeNotice(false)}/> : message && <ErrorNote message={message}/>}
     {showForm && <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-2">
       <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.merchant}<input name="merchant" required maxLength={120} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label>
       <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<CustomDropdown name="category" ariaLabel={labels.category} value={expenseCategory} onChange={setExpenseCategory} options={categoriesForMenu} className="w-full" triggerClassName="h-11" /></label>
@@ -408,9 +412,9 @@ function Subscriptions({ t, labels, locale, currency, rates, plan, subscriptions
     finally { setRenewingId(null) }
   }
   return <div className="flex flex-col gap-6">
-    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><SectionHeading eyebrow={t.financeLabel} title={t.subscriptions} description={t.subscriptionsSub}/><button onClick={() => { if (subscriptions.length >= planRules[normalizePlan(plan)].maxSubscriptions) { setShowUpgradeNotice(true); setMessage(t.planSubscriptionLimitReached); return }; setShowUpgradeNotice(false); setOpen((value) => !value) }} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground"><Plus size={15}/>{labels.newSubscription}</button></div>
+    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><SectionHeading eyebrow={t.financeLabel} title={t.subscriptions} description={t.subscriptionsSub}/>{normalizePlan(plan) === 'free' && <p className="mt-2 text-xs font-medium text-muted-foreground">{t.usageSubscriptions.replace('{count}', String(subscriptions.length))}</p>}</div><button onClick={() => { if (subscriptions.length >= planRules[normalizePlan(plan)].maxSubscriptions) { setShowUpgradeNotice(true); setMessage(t.planSubscriptionLimitReached); return }; setShowUpgradeNotice(false); setOpen((value) => !value) }} className="tactile flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground"><Plus size={15}/>{labels.newSubscription}</button></div>
     {loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={16} className="animate-spin"/>{labels.loading}</p>}
-    {error && <ErrorNote message={error.message || labels.loadError}/>}{showUpgradeNotice ? <PlanLimitNotice message={message} buttonLabel={t.explorePlans} onUpgrade={onUpgrade}/> : message && <ErrorNote message={message}/>}
+    {error && <ErrorNote message={error.message || labels.loadError}/>}{showUpgradeNotice ? <PlanLimitNotice message={message} buttonLabel={t.explorePlans} closeLabel={t.planLockedClose} onUpgrade={onUpgrade} onClose={() => setShowUpgradeNotice(false)}/> : message && <ErrorNote message={message}/>}
     {open && <form onSubmit={submit} className="grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-2"><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.name}<input name="name" required maxLength={120} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<CustomDropdown name="category" ariaLabel={labels.category} value={subscriptionCategory} onChange={setSubscriptionCategory} options={categoriesForMenu} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount} ({currency})<input name="amount" type="number" min="0.01" max="1000000000" step="0.01" required className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.cycle}<CustomDropdown name="cycle" ariaLabel={labels.cycle} value={billingCycle} onChange={setBillingCycle} options={(['weekly', 'monthly', 'quarterly', 'annual'] as const).map((cycle) => ({ value: cycle, label: labels[cycle] }))} className="w-full" triggerClassName="h-11" /></label><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.nextRenewal}<input name="nextBillingAt" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"/></label><div className="flex gap-2 sm:col-span-2"><button disabled={busy} className="tactile flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{busy && <LoaderCircle size={15} className="animate-spin"/>}{labels.save}</button><button type="button" onClick={() => setOpen(false)} className="h-10 rounded-xl border border-border px-4 text-sm">{labels.cancel}</button></div></form>}
     <section className="rounded-2xl border border-border bg-card p-5 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{t.recurringBills}</h2><p className="mt-1 text-xs text-muted-foreground">{t.nextRenewals}</p></div><span className="rounded-full bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">{money(monthlyEquivalent, 'USD', locale)} / {t.month}</span></div>{subscriptions.length ? <div className="mt-4 divide-y divide-border">{subscriptions.map((item) => { const remaining = dayDistance(item.next_billing_at); return <div key={item.id} className="flex items-center gap-3 py-4"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/5 text-sm font-semibold text-primary">{item.name.slice(0,1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{item.name}</p><p className="mt-1 text-xs text-muted-foreground">{item.category} · {labels[item.billing_cycle]}</p><p className={`mt-1 text-xs ${remaining < 0 ? 'font-medium text-rose-600' : remaining <= 7 ? 'font-medium text-amber-700' : 'text-muted-foreground'}`}>{remaining < 0 ? labels.overdueBy.replace('{days}', String(Math.abs(remaining))) : remaining === 0 ? labels.dueToday : labels.dueIn.replace('{days}', String(remaining))} · {new Date(`${item.next_billing_at.slice(0, 10)}T12:00:00`).toLocaleDateString(locale === 'es' ? 'es-CL' : 'en-US')}{remaining >= 0 && remaining <= 7 && ` · ${labels.renewalAlert}`}</p>{remaining < 0 && <button type="button" disabled={renewingId === item.id} onClick={() => void markRenewed(item)} className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-primary disabled:opacity-60"><RotateCcw size={13}/>{renewingId === item.id ? labels.loading : labels.markRenewed}</button>}</div><div className="text-right"><p className="text-sm font-semibold">{money(item.amount, item.currency, locale)}</p><button type="button" onClick={() => setEditingSubscriptionId(editingSubscriptionId === item.id ? null : item.id)} aria-label={`${labels.edit} ${item.name}`} title={labels.edit} className="mt-1 mr-2 inline-flex text-muted-foreground hover:text-primary"><Pencil size={14}/></button><button onClick={() => void onDelete(item.id)} aria-label={`${labels.delete} ${item.name}`} className="mt-1 inline-flex text-muted-foreground hover:text-destructive"><Trash2 size={14}/></button></div></div> })}</div> : <p className="mt-5 text-sm text-muted-foreground">{labels.emptySubscriptions}</p>}</section>
     {editingSubscriptionId && subscriptions.find((item) => item.id === editingSubscriptionId) && <SubscriptionEditor key={editingSubscriptionId} item={subscriptions.find((item) => item.id === editingSubscriptionId)!} labels={labels} currency={currency} rates={rates} onCancel={() => setEditingSubscriptionId(null)} onSave={async (values) => { await onUpdate(editingSubscriptionId, values); setEditingSubscriptionId(null) }} />}

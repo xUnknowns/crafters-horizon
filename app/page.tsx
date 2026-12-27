@@ -32,7 +32,7 @@ const bills = [
   { name: 'iCloud+', detail: 'Cloud storage · Monthly', amount: 2.99, days: 9, icon: 'i', color: 'blue' },
 ]
 const OFFICIAL_PLANS_URL = 'https://craftershorizon.pages.dev/products'
-const requiredPlans = Object.keys(planRules).filter((key) => key !== 'free')
+const requiredPlans = ['starter', 'pro']
 
 export default function Page() {
   const [locale, setLocale] = useState<Locale>('en')
@@ -260,7 +260,7 @@ export default function Page() {
         <AnimatePresence mode="wait"><motion.div key={screen} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: .2 }} className="mx-auto max-w-[1440px] px-4 py-7 sm:px-7 sm:py-9 lg:px-10">
           {screen === 'dashboard' && <Dashboard t={t} currency={currency} rates={rates} locale={locale} dateLabel={today ? new Intl.DateTimeFormat(locale === 'es' ? 'es-CL' : 'en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(today) : ''} firstName={user?.first_name || ''} lastName={user?.last_name || ''} username={user?.username || ''} token={sessionToken} onFinance={chooseFinance} onScanner={openReceiptScanner} onPlans={() => navigate('plans')} />}
           {screen === 'finance' && <FinanceWorkspace screen="finance" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
-          {screen === 'receipt' && <ReceiptScanner t={t} inputRef={inputRef} plan={plan} token={sessionToken} locale={locale} currency={currency} rates={rates} redirectToPlans={redirectToPlans} onSaved={(destination) => navigate(destination)} />}
+          {screen === 'receipt' && <ReceiptScanner t={t} inputRef={inputRef} plan={plan} scanCount={accountSnapshot?.usage.aiScansThisMonth || 0} token={sessionToken} locale={locale} currency={currency} rates={rates} redirectToPlans={redirectToPlans} onSaved={(destination) => navigate(destination)} />}
           {screen === 'subscriptions' && <FinanceWorkspace screen="subscriptions" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'budgets' && <FinanceWorkspace screen="budgets" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'plans' && <PlansBilling t={t} token={sessionToken} locale={locale} snapshot={accountSnapshot} onExplorePlans={() => void redirectToPlans()} onSnapshotChange={(snapshot) => { setAccountSnapshot(snapshot); setUser(snapshot.user); setPlan(normalizePlan(snapshot.user.active_plan)) }} onOpenCheckout={async (url) => { if (isTauri()) await openUrl(url); else window.location.assign(url) }} />}
@@ -336,7 +336,7 @@ async function renderPdfFirstPage(file: File): Promise<File> {
   }
 }
 
-function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, redirectToPlans, onSaved }: { t: typeof en; inputRef: React.RefObject<HTMLInputElement | null>; plan: Plan; token: string; locale: Locale; currency: Currency; rates: CurrencyRates; redirectToPlans: () => Promise<void>; onSaved: (destination: 'finance' | 'subscriptions') => void }) {
+function ReceiptScanner({ t, inputRef, plan, scanCount, token, locale, currency, rates, redirectToPlans, onSaved }: { t: typeof en; inputRef: React.RefObject<HTMLInputElement | null>; plan: Plan; scanCount: number; token: string; locale: Locale; currency: Currency; rates: CurrencyRates; redirectToPlans: () => Promise<void>; onSaved: (destination: 'finance' | 'subscriptions') => void }) {
   const [selectedFile, setSelectedFile] = useState('')
   const [receipt, setReceipt] = useState<ScannedReceipt | null>(null)
   const [recordType, setRecordType] = useState<'subscription' | 'transaction'>('transaction')
@@ -344,6 +344,8 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, red
   const [isDragging, setIsDragging] = useState(false)
   const [message, setMessage] = useState('')
   const [showUpgradeNotice, setShowUpgradeNotice] = useState(false)
+  const [usedScans, setUsedScans] = useState(scanCount)
+  useEffect(() => setUsedScans(scanCount), [scanCount])
   const { mutate } = useSWRConfig()
   const labels = {
     scan: t.receiptScan, merchant: t.receiptMerchant, amount: t.receiptAmount,
@@ -379,11 +381,12 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, red
       })
       const scannedReceipt = await financeApi.scanReceipt(token, image)
       setReceipt(scannedReceipt)
+      setUsedScans((count) => count + 1)
       setRecordType(scannedReceipt.recordType === 'subscription' ? 'subscription' : 'transaction')
     } catch (cause) {
       if (cause instanceof FinanceApiError && cause.upgradeRequired) {
         setShowUpgradeNotice(true)
-        setMessage(t.planAiScanRequired)
+        setMessage(cause.message === 'AI_SCAN_LIMIT_REACHED' ? t.planAiScanLimitReached : t.planAiScanRequired)
       } else setMessage(cause instanceof Error ? cause.message : labels.fileError)
     } finally { setBusy(false) }
   }, [busy, labels.fileError, plan, token])
@@ -434,12 +437,12 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, red
     } catch (cause) {
       if (cause instanceof FinanceApiError && cause.upgradeRequired) {
         setShowUpgradeNotice(true)
-        setMessage(recordType === 'subscription' ? (locale === 'es' ? 'El límite de suscripciones del plan se alcanzó.' : 'Your plan subscription limit has been reached.') : t.planExpenseLimitReached)
+        setMessage(recordType === 'subscription' ? t.planSubscriptionLimitReached : t.planExpenseLimitReached)
       } else setMessage(cause instanceof Error ? cause.message : t.financeLoadError)
     } finally { setBusy(false) }
   }
-  return <section className="mx-auto max-w-3xl"><p className="mb-2 text-sm font-medium text-primary">{t.financeLabel}</p><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.receiptScanner}</h1><p className="mt-2 text-sm leading-6 text-slate-500">{t.scannerIntro}</p></div>{plan === 'free' && <button onClick={redirectToPlans} className="rounded-full bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary">{t.fromPrice}</button>}</div>
-    {!planRules[normalizePlan(plan)].allowAiScan && <div className="mt-5"><PlanLimitNotice message={t.planAiScanRequired} buttonLabel={t.explorePlans} onUpgrade={() => void redirectToPlans()}/></div>}
+  return <section className="mx-auto max-w-3xl"><p className="mb-2 text-sm font-medium text-primary">{t.financeLabel}</p><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><h1 className="text-3xl font-semibold tracking-[-.04em]">{t.receiptScanner}</h1><p className="mt-2 text-sm leading-6 text-slate-500">{t.scannerIntro}</p><p className="mt-2 text-xs font-medium text-muted-foreground">{plan === 'pro' ? t.usageUnlimited : t.usageAiScans.replace('{count}', String(usedScans)).replace('{limit}', String(planRules[plan].maxAiScans))}</p></div>{plan === 'free' && <button onClick={redirectToPlans} className="rounded-full bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary">{t.fromPrice}</button>}</div>
+    {!planRules[normalizePlan(plan)].allowAiScan && <div className="mt-5"><PlanLimitNotice message={t.planAiScanRequired} buttonLabel={t.explorePlans} closeLabel={t.planLockedClose} onUpgrade={() => void redirectToPlans()} onClose={() => setShowUpgradeNotice(false)}/></div>}
     <div
       role="button"
       tabIndex={busy || !planRules[normalizePlan(plan)].allowAiScan ? -1 : 0}
@@ -460,7 +463,7 @@ function ReceiptScanner({ t, inputRef, plan, token, locale, currency, rates, red
       <p id="receipt-drop-help" className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">{t.receiptDropHelp}</p>
       {selectedFile && <p aria-live="polite" className="mt-4 text-xs font-medium text-slate-500">{selectedFile}</p>}
     </div>
-    {showUpgradeNotice ? <div className="mt-4"><PlanLimitNotice message={message || t.planAiScanRequired} buttonLabel={t.explorePlans} onUpgrade={() => void redirectToPlans()}/></div> : message && <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{message}</p>}
+    {showUpgradeNotice ? <div className="mt-4"><PlanLimitNotice message={message || t.planAiScanRequired} buttonLabel={t.explorePlans} closeLabel={t.planLockedClose} onUpgrade={() => void redirectToPlans()} onClose={() => setShowUpgradeNotice(false)}/></div> : message && <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{message}</p>}
     {receipt && <form onSubmit={saveExpense} className="mt-5 grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2"><p className="text-sm font-semibold sm:col-span-2">{t.receiptReview}</p><label className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{labels.type}<select value={recordType} onChange={(event) => setRecordType(event.target.value as 'subscription' | 'transaction')} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="transaction">{labels.transaction}</option><option value="subscription">{labels.subscription}</option></select></label><p className="-mt-2 text-xs leading-5 text-slate-500 sm:col-span-2">{locale === 'es' ? 'Detectado en la boleta: ' : 'Detected on receipt: '}{new Intl.NumberFormat(locale === 'es' ? 'es-CL' : 'en-US', { style: 'currency', currency: receipt.detectedCurrency, maximumFractionDigits: 2 }).format(receipt.originalAmount)} · {receipt.detectedCurrency}</p><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.merchant}<input name="merchant" required maxLength={120} defaultValue={receipt.merchant} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.category}<input name="category" required maxLength={60} defaultValue={receipt.category} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><label className="flex flex-col gap-1.5 text-sm font-medium">{labels.amount} ({currency})<input name="amount" type="number" required min="0.01" max="1000000000" step="0.01" defaultValue={Number((receipt.amount * rates.rates[currency]).toFixed(2))} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><div className="flex flex-col gap-1.5 text-sm font-medium"><span>{labels.currency}</span><p className="flex h-11 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm">{currency} <span className="ml-2 text-xs font-normal text-slate-500">{locale === 'es' ? 'Moneda de visualización' : 'Display currency'}</span></p></div>{recordType === 'subscription' && <label className="flex flex-col gap-1.5 text-sm font-medium">{labels.cycle}<select name="billingCycle" required defaultValue={receipt.billingCycle || ''} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="" disabled>{locale === 'es' ? 'Selecciona un ciclo' : 'Select a cycle'}</option><option value="weekly">{labels.weekly}</option><option value="monthly">{labels.monthly}</option><option value="quarterly">{labels.quarterly}</option><option value="annual">{labels.annual}</option></select></label>}<label key={recordType} className="flex flex-col gap-1.5 text-sm font-medium sm:col-span-2">{recordType === 'subscription' ? labels.nextRenewal : labels.date}<input name={recordType === 'subscription' ? 'nextBillingAt' : 'date'} type="date" required defaultValue={recordType === 'subscription' ? receipt.nextBillingAt || (receipt.billingCycle ? nextReceiptBillingDate(receipt.date, receipt.billingCycle) : '') : receipt.date} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"/></label><button disabled={busy} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2">{busy ? labels.saving : recordType === 'subscription' ? (locale === 'es' ? 'Guardar suscripción' : 'Save subscription') : labels.save}</button></form>}
     <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-5"><h3 className="text-sm font-semibold">{t.privacy}</h3><p className="mt-1 text-xs leading-5 text-slate-500">{t.scannerPrivacy}</p></div></section>
 }

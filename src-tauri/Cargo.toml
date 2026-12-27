@@ -1,6 +1,6 @@
 [package]
 name = "crafters_horizon"
-version = "1.0.0"
+version = "1.5.0"
 description = "Crafters Horizon desktop and mobile application"
 authors = ["Crafters Corporation"]
 edition = "2021"

@@ -1,23 +1,23 @@
-name: Signed Tauri release
+name: Build signed desktop artifacts
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: desktop-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  publish-desktop:
+  build-desktop:
     name: Build desktop (${{ matrix.platform }})
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         include:
           - platform: ubuntu-latest
@@ -43,8 +43,7 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            patchelf \
-            zip
+            patchelf
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -75,22 +74,11 @@ jobs:
         run: |
           node -e "for (const name of ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']) { if (!process.env[name]) { console.error(name + ' is missing or empty'); process.exit(1); } }"
 
-      - name: Build, sign, and publish release assets
-        uses: tauri-apps/tauri-action@v1
+      - name: Build and sign desktop bundles
+        run: pnpm exec tauri build
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tauriScript: pnpm exec tauri
-          tagName: v__VERSION__
-          releaseName: Crafters Horizon v__VERSION__
-          releaseBody: "See the assets below to download and install this version."
-          releaseDraft: true
-          prerelease: false
-          uploadUpdaterJson: true
-          uploadUpdaterSignatures: true
-          uploadWorkflowArtifacts: false
 
       - name: Stage user-facing installers and updater files
         shell: bash
@@ -162,48 +150,4 @@ EOF
           name: Crafters-Horizon-${{ matrix.artifact }}
           path: release-package/${{ matrix.artifact }}/
           if-no-files-found: error
-
-      - name: Create clean grouped release archive
-        shell: bash
-        env:
-          PLATFORM: ${{ matrix.artifact }}
-        run: |
-          set -euo pipefail
-          archive="$GITHUB_WORKSPACE/Crafters-Horizon-${PLATFORM}.zip"
-          package_dir="$GITHUB_WORKSPACE/release-package/$PLATFORM"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            powershell.exe -NoProfile -Command "Compress-Archive -Path 'release-package/windows/*' -DestinationPath '$archive' -Force"
-          else
-            (cd "$package_dir" && zip -qr "$archive" .)
-          fi
-          test -s "$archive"
-
-      - name: Attach grouped archive to the GitHub release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PLATFORM: ${{ matrix.artifact }}
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            release_tag="$GITHUB_REF_NAME"
-          else
-            version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-            release_tag="v${version}"
-          fi
-          gh release upload "$release_tag" "Crafters-Horizon-${PLATFORM}.zip" --clobber
-
-  publish-release:
-    name: Publish release after all platforms are ready
-    needs: publish-desktop
-    runs-on: ubuntu-latest
-    steps:
-      - name: Publish the completed draft release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPOSITORY: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          release_id="$(gh api "repos/${REPOSITORY}/releases/tags/${RELEASE_TAG}" --jq .id)"
-          gh api --method PATCH "repos/${REPOSITORY}/releases/${release_id}" -F draft=false
+          compression-level: 0

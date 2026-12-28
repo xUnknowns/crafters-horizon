@@ -37,7 +37,7 @@ export function saveNotificationPreferences(preferences: NotificationPreferences
 
 export function notificationMatchesPreferences(type: string, preferences: NotificationPreferences) {
   if (!preferences.inApp) return false
-  if (type === 'subscription_due' || type === 'subscription_overdue') return preferences.subscriptions
+  if (type === 'subscription_due' || type === 'subscription_overdue' || type === 'subscription_expired') return preferences.subscriptions
   if (type === 'plan_renewal') return preferences.renewals
   if (type === 'security_login') return preferences.security
   if (type === 'budget_warning' || type === 'budget_limit') return preferences.finance

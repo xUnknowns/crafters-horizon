@@ -1,7 +1,23 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { API_BASE_URL, resolveSessionToken } from './auth-client'
 
-export type NotificationType = 'subscription_due' | 'subscription_overdue' | 'plan_renewal' | 'budget_warning' | 'budget_limit' | 'security_login'
+export type NotificationType = 'subscription_due' | 'subscription_overdue' | 'subscription_expired' | 'plan_renewal' | 'budget_warning' | 'budget_limit' | 'security_login'
+export type NotificationDetails = {
+  userName?: string
+  subscriptionName?: string
+  amount?: number
+  currency?: string
+  billingCycle?: string
+  renewalDate?: string
+  deviceName?: string
+  platform?: string
+  location?: string
+  plan?: string
+  category?: string
+  percent?: number
+  budgetLimit?: number
+  spend?: number
+}
 export type NotificationRecord = {
   id: string
   type: NotificationType
@@ -10,13 +26,14 @@ export type NotificationRecord = {
   created_at: string
   read_at: string | null
   entity_id?: string
+  details?: NotificationDetails
 }
 export type NotificationPlan = 'free' | 'starter' | 'pro'
 
 const LOCAL_HISTORY_PREFIX = 'ch_notifications_history:'
 const NATIVE_SEEN_PREFIX = 'ch_notifications_native_seen:'
 const DISMISSED_PREFIX = 'ch_notifications_dismissed:'
-const ALLOWED_TYPES = new Set<NotificationType>(['subscription_due', 'subscription_overdue', 'plan_renewal', 'budget_warning', 'budget_limit', 'security_login'])
+const ALLOWED_TYPES = new Set<NotificationType>(['subscription_due', 'subscription_overdue', 'subscription_expired', 'plan_renewal', 'budget_warning', 'budget_limit', 'security_login'])
 
 function localHistoryKey(userId: string) { return `${LOCAL_HISTORY_PREFIX}${userId}` }
 function nativeSeenKey(userId: string) { return `${NATIVE_SEEN_PREFIX}${userId}` }
@@ -42,7 +59,8 @@ function saveDismissedIds(userId: string, ids: Set<string>) {
 function isNotificationRecord(value: unknown): value is NotificationRecord {
   if (!value || typeof value !== 'object') return false
   const item = value as Partial<NotificationRecord>
-  return typeof item.id === 'string' && ALLOWED_TYPES.has(item.type as NotificationType) && typeof item.title === 'string' && typeof item.body === 'string' && typeof item.created_at === 'string' && (item.read_at === null || typeof item.read_at === 'string')
+  const detailsValid = item.details === undefined || (typeof item.details === 'object' && item.details !== null && !Array.isArray(item.details))
+  return typeof item.id === 'string' && ALLOWED_TYPES.has(item.type as NotificationType) && typeof item.title === 'string' && typeof item.body === 'string' && typeof item.created_at === 'string' && (item.read_at === null || typeof item.read_at === 'string') && detailsValid
 }
 
 async function authorizedPost<T>(path: string, token: string, body: unknown): Promise<T> {

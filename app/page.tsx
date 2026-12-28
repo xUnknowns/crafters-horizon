@@ -269,9 +269,9 @@ export default function Page() {
           {screen === 'budgets' && <FinanceWorkspace screen="budgets" plan={plan} token={sessionToken} locale={locale} currency={currency} t={t} onUpgrade={() => void redirectToPlans()} />}
           {screen === 'plans' && <PlansBilling t={t} token={sessionToken} locale={locale} snapshot={accountSnapshot} onExplorePlans={() => void redirectToPlans()} onSnapshotChange={(snapshot) => { setAccountSnapshot(snapshot); setUser(snapshot.user); setPlan(normalizePlan(snapshot.user.active_plan)) }} onOpenCheckout={async (url) => { if (isTauri()) await openUrl(url); else window.location.assign(url) }} />}
           {screen === 'settings' && user && <SettingsPanel section={settingsSection} onSectionChange={setSettingsSection} locale={locale} onLocaleChange={changeLocale} currency={currency} onCurrencyChange={setCurrency} theme={theme} onThemeChange={setTheme} user={user} token={sessionToken} onOpenPlans={() => navigate('plans')} onLogout={logout} />}
-          {screen === 'notifications' && <NotificationsCenter t={t} token={sessionToken} userId={user?.id || ''} active />}
+          {screen === 'notifications' && <NotificationsCenter t={t} token={sessionToken} userId={user?.id || ''} locale={locale} active />}
         </motion.div></AnimatePresence>
-          {screen !== 'notifications' && <NotificationsCenter t={t} token={sessionToken} userId={user?.id || ''} active={false} />}
+          {screen !== 'notifications' && <NotificationsCenter t={t} token={sessionToken} userId={user?.id || ''} locale={locale} active={false} />}
         </div>
       </main>
     </div>

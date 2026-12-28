@@ -2,11 +2,6 @@ name: Build
 
 on:
   workflow_dispatch:
-    inputs:
-      run_note:
-        description: Optional note for this build
-        required: false
-        type: string
 
 permissions:
   contents: read

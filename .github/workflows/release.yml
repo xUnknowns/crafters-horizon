@@ -39,7 +39,8 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            patchelf
+            patchelf \
+            zip
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -85,4 +86,43 @@ jobs:
           prerelease: false
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
-          uploadWorkflowArtifacts: true
+          uploadWorkflowArtifacts: false
+
+      - name: Package all platform bundles into one archive
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.artifact }}
+        run: |
+          set -euo pipefail
+          bundle_dir="src-tauri/target/release/bundle"
+          archive="$GITHUB_WORKSPACE/Crafters-Horizon-${PLATFORM}.zip"
+          test -d "$bundle_dir"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            powershell.exe -NoProfile -Command "Compress-Archive -Path 'src-tauri/target/release/bundle/*' -DestinationPath '$archive' -Force"
+          else
+            zip -qr "$archive" "$bundle_dir"
+          fi
+          test -s "$archive"
+
+      - name: Upload one grouped artifact for this platform
+        uses: actions/upload-artifact@v4
+        with:
+          name: Crafters-Horizon-${{ matrix.artifact }}
+          path: Crafters-Horizon-${{ matrix.artifact }}.zip
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Attach grouped archive to the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORM: ${{ matrix.artifact }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            release_tag="$GITHUB_REF_NAME"
+          else
+            version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+            release_tag="v${version}"
+          fi
+          gh release upload "$release_tag" "Crafters-Horizon-${PLATFORM}.zip" --clobber

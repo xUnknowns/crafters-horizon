@@ -1,4 +1,4 @@
-name: Build signed desktop artifacts
+name: Build
 
 on:
   push:

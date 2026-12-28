@@ -109,12 +109,12 @@ jobs:
               copy_files "$bundle_dir/deb" "$package_dir/installers/deb" '*.deb*'
               copy_files "$bundle_dir/rpm" "$package_dir/installers/rpm" '*.rpm*'
               cat > "$package_dir/README.txt" <<'EOF'
-Linux installers:
-- AppImage: make the file executable, then run it.
-- DEB: for Debian/Ubuntu-based distributions.
-- RPM: for Fedora and other RPM-based distributions.
-Signature files (.sig) are included beside their matching packages.
-EOF
+          Linux installers:
+          - AppImage: make the file executable, then run it.
+          - DEB: for Debian/Ubuntu-based distributions.
+          - RPM: for Fedora and other RPM-based distributions.
+          Signature files (.sig) are included beside their matching packages.
+          EOF
               ;;
             macos)
               copy_files "$bundle_dir/dmg" "$package_dir/installers/dmg" '*.dmg'
@@ -126,21 +126,21 @@ EOF
                 done < <(find "$bundle_dir/macos" -maxdepth 1 -type d -name '*.app' -print0)
               fi
               cat > "$package_dir/README.txt" <<'EOF'
-macOS installers:
-- Open the DMG and follow its installation instructions.
-- Alternatively, copy the Crafters Horizon.app bundle to Applications.
-The updater directory contains the signed app archive used by the in-app updater.
-EOF
+          macOS installers:
+          - Open the DMG and follow its installation instructions.
+          - Alternatively, copy the Crafters Horizon.app bundle to Applications.
+          The updater directory contains the signed app archive used by the in-app updater.
+          EOF
               ;;
             windows)
               copy_files "$bundle_dir/msi" "$package_dir/installers/msi" '*.msi*'
               copy_files "$bundle_dir/nsis" "$package_dir/installers/nsis" '*.exe*'
               cat > "$package_dir/README.txt" <<'EOF'
-Windows installers:
-- NSIS: run the setup EXE.
-- MSI: use for managed or organization deployments.
-Signature files (.sig) are included beside their matching packages.
-EOF
+          Windows installers:
+          - NSIS: run the setup EXE.
+          - MSI: use for managed or organization deployments.
+          Signature files (.sig) are included beside their matching packages.
+          EOF
               ;;
           esac
 

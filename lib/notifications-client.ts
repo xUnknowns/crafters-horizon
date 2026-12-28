@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { API_BASE_URL, resolveSessionToken } from './auth-client'
 
-export type NotificationType = 'subscription_due' | 'subscription_overdue' | 'plan_renewal' | 'budget_warning' | 'budget_limit'
+export type NotificationType = 'subscription_due' | 'subscription_overdue' | 'plan_renewal' | 'budget_warning' | 'budget_limit' | 'security_login'
 export type NotificationRecord = {
   id: string
   type: NotificationType
@@ -16,7 +16,7 @@ export type NotificationPlan = 'free' | 'starter' | 'pro'
 const LOCAL_HISTORY_PREFIX = 'ch_notifications_history:'
 const NATIVE_SEEN_PREFIX = 'ch_notifications_native_seen:'
 const DISMISSED_PREFIX = 'ch_notifications_dismissed:'
-const ALLOWED_TYPES = new Set<NotificationType>(['subscription_due', 'subscription_overdue', 'plan_renewal', 'budget_warning', 'budget_limit'])
+const ALLOWED_TYPES = new Set<NotificationType>(['subscription_due', 'subscription_overdue', 'plan_renewal', 'budget_warning', 'budget_limit', 'security_login'])
 
 function localHistoryKey(userId: string) { return `${LOCAL_HISTORY_PREFIX}${userId}` }
 function nativeSeenKey(userId: string) { return `${NATIVE_SEEN_PREFIX}${userId}` }

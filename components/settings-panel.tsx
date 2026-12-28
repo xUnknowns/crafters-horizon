@@ -1,14 +1,15 @@
 'use client'
 
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import useSWR, { mutate } from 'swr'
-import { ArrowLeft, Bell, Blocks, ChevronRight, Clock, CreditCard, KeyRound, Laptop, LifeBuoy, LockKeyhole, LogOut, MapPin, Monitor, MonitorSmartphone, Palette, ShieldCheck, Smartphone, Tablet, Trash2, UserPen, UserRound } from 'lucide-react'
+import { ArrowLeft, Bell, Blocks, ChevronRight, Clock, CreditCard, Eye, KeyRound, Laptop, LifeBuoy, LockKeyhole, LogOut, MapPin, Monitor, MonitorSmartphone, Palette, ShieldCheck, Smartphone, Tablet, Trash2, UserPen, UserRound, Volume2 } from 'lucide-react'
 import { authApi, type DeviceSession, type UserProfile } from '../lib/auth-client'
 import { ConfirmationDialog } from './confirmation-dialog'
 import { UpdaterControl } from './updater-control'
 import { CustomDropdown } from './custom-dropdown'
 import { normalizePlan, planRules } from '../src/config/planRules'
 import type { Currency } from '../lib/currency'
+import { getNotificationPreferences, playNotificationSound, saveNotificationPreferences, type NotificationPreferences } from '../lib/notification-preferences'
 import en from '../src/locales/en.json'
 import es from '../src/locales/es.json'
 import ptBR from '../src/locales/pt-BR.json'
@@ -40,7 +41,7 @@ export const settingsCategories: SettingsCategory[] = [
   { id: 'overview', icon: UserRound, titleKey: 'settingsOverview', descriptionKey: 'settingsOverviewDesc' },
   { id: 'profile', icon: UserPen, titleKey: 'settingsProfileTitle', descriptionKey: 'settingsProfileDesc' },
   { id: 'preferences', icon: Palette, titleKey: 'settingsAppearance', descriptionKey: 'settingsPreferencesDesc' },
-  { id: 'notifications', icon: Bell, titleKey: 'settingsNotificationsTitle', descriptionKey: 'settingsNotificationsDesc', comingSoon: true },
+  { id: 'notifications', icon: Bell, titleKey: 'settingsNotificationsTitle', descriptionKey: 'settingsNotificationsDesc' },
   { id: 'security', icon: KeyRound, titleKey: 'settingsSecurity', descriptionKey: 'settingsSecurityDesc' },
   { id: 'privacy', icon: LockKeyhole, titleKey: 'settingsPrivacyTitle', descriptionKey: 'settingsPrivacyDesc' },
   { id: 'devices', icon: MonitorSmartphone, titleKey: 'settingsSessionsTitle', descriptionKey: 'settingsDevicesDesc' },
@@ -54,16 +55,6 @@ const preferencesComingSoon: ComingSoonOption[] = [
   { titleKey: 'settingsNumberFormat', descriptionKey: 'settingsNumberFormatDesc' },
   { titleKey: 'settingsTimezone', descriptionKey: 'settingsTimezoneDesc' },
   { titleKey: 'settingsDisplayPrefs', descriptionKey: 'settingsDisplayPrefsDesc' },
-]
-
-const notificationsComingSoon: ComingSoonOption[] = [
-  { titleKey: 'settingsNotifyInApp', descriptionKey: 'settingsNotifyInAppDesc' },
-  { titleKey: 'settingsNotifyEmail', descriptionKey: 'settingsNotifyEmailDesc' },
-  { titleKey: 'settingsNotifySubscriptions', descriptionKey: 'settingsNotifySubscriptionsDesc' },
-  { titleKey: 'settingsNotifyRenewals', descriptionKey: 'settingsNotifyRenewalsDesc' },
-  { titleKey: 'settingsNotifySecurity', descriptionKey: 'settingsNotifySecurityDesc' },
-  { titleKey: 'settingsNotifyFinance', descriptionKey: 'settingsNotifyFinanceDesc' },
-  { titleKey: 'settingsNotifySounds', descriptionKey: 'settingsNotifySoundsDesc' },
 ]
 
 const securityComingSoon: ComingSoonOption[] = [
@@ -109,7 +100,6 @@ const supportComingSoon: ComingSoonOption[] = [
 ]
 
 const comingSoonSections: Partial<Record<SettingsSection, ComingSoonOption[]>> = {
-  notifications: notificationsComingSoon,
   apps: appsComingSoon,
   support: supportComingSoon,
 }
@@ -131,6 +121,15 @@ function readPreferences(): Preferences {
 function SessionDeviceIcon({ deviceType }: { deviceType: DeviceSession['deviceType'] }) {
   const Icon = deviceType === 'phone' ? Smartphone : deviceType === 'tablet' ? Tablet : deviceType === 'browser' ? Monitor : Laptop
   return <Icon size={18} aria-hidden="true" />
+}
+
+function NotificationToggle({ title, description, checked, statusLabel, onChange }: { title: string; description: string; checked: boolean; statusLabel: string; onChange: () => void }) {
+  return <div className="flex items-center justify-between gap-4 py-4 first:pt-0 last:pb-0">
+    <div className="min-w-0"><p className="text-sm font-medium">{title}</p><p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p></div>
+    <button type="button" role="switch" aria-checked={checked} aria-label={`${title}: ${statusLabel}`} onClick={onChange} className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${checked ? 'bg-primary' : 'bg-muted-foreground/30'}`}>
+      <span className={`inline-block size-4 rounded-full bg-white shadow-sm transition-transform ${checked ? 'translate-x-6' : 'translate-x-1'}`} />
+    </button>
+  </div>
 }
 
 function formatSessionDeviceName(name: string) {
@@ -193,6 +192,8 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
     { revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false, shouldRetryOnError: false },
   )
   const [preferences, setPreferences] = useState<Preferences>(() => typeof window === 'undefined' ? { language: locale, currency: 'USD', dateFormat: 'MM/DD/YYYY', theme } : readPreferences())
+  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(() => getNotificationPreferences())
+  useEffect(() => { setNotificationPreferences(getNotificationPreferences()) }, [])
   const [message, setMessage] = useState('')
   const [profileMessage, setProfileMessage] = useState('')
   const [profileBusy, setProfileBusy] = useState(false)
@@ -236,6 +237,12 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
     if (key === 'language') onLocaleChange(value as Locale)
     if (key === 'currency') onCurrencyChange(value as Currency)
     if (key === 'theme') onThemeChange(value as Theme)
+  }
+
+  function updateNotificationPreference(key: keyof NotificationPreferences) {
+    const next = { ...notificationPreferences, [key]: !notificationPreferences[key] }
+    setNotificationPreferences(next)
+    saveNotificationPreferences(next)
   }
 
   async function changePassword(event: FormEvent<HTMLFormElement>) {
@@ -409,6 +416,22 @@ export function SettingsPanel({ section, onSectionChange, locale, onLocaleChange
             <div className="flex flex-col-reverse items-stretch justify-between gap-3 sm:col-span-2 sm:flex-row sm:items-center"><p role="status" aria-live="polite" className="text-xs text-muted-foreground">{profileMessage}</p><button disabled={profileBusy} className="rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-60">{profileBusy ? t.settingsSaving : t.settingsSaveProfile}</button></div>
           </form>
         </>}
+
+        {section === 'notifications' && <div>
+          <div className="divide-y divide-border">
+            <NotificationToggle title={t.settingsNotifyInApp} description={t.settingsNotifyInAppDesc} checked={notificationPreferences.inApp} statusLabel={notificationPreferences.inApp ? t.settingsNotifyEnabled : t.settingsNotifyDisabled} onChange={() => updateNotificationPreference('inApp')} />
+            <NotificationToggle title={t.settingsNotifySubscriptions} description={t.settingsNotifySubscriptionsDesc} checked={notificationPreferences.subscriptions} statusLabel={notificationPreferences.subscriptions ? t.settingsNotifyEnabled : t.settingsNotifyDisabled} onChange={() => updateNotificationPreference('subscriptions')} />
+            <NotificationToggle title={t.settingsNotifyRenewals} description={t.settingsNotifyRenewalsDesc} checked={notificationPreferences.renewals} statusLabel={notificationPreferences.renewals ? t.settingsNotifyEnabled : t.settingsNotifyDisabled} onChange={() => updateNotificationPreference('renewals')} />
+            <NotificationToggle title={t.settingsNotifySecurity} description={t.settingsNotifySecurityDesc} checked={notificationPreferences.security} statusLabel={notificationPreferences.security ? t.settingsNotifyEnabled : t.settingsNotifyDisabled} onChange={() => updateNotificationPreference('security')} />
+            <NotificationToggle title={t.settingsNotifyFinance} description={t.settingsNotifyFinanceDesc} checked={notificationPreferences.finance} statusLabel={notificationPreferences.finance ? t.settingsNotifyEnabled : t.settingsNotifyDisabled} onChange={() => updateNotificationPreference('finance')} />
+          </div>
+          <div className="mt-4 border-t border-border pt-2">
+            <div className="mb-1 flex items-center gap-2 pt-2 text-xs font-semibold uppercase tracking-[.1em] text-muted-foreground"><Volume2 size={14}/>{t.settingsNotifySounds}</div>
+            <NotificationToggle title={t.settingsNotifySound} description={t.settingsNotifySoundDesc} checked={notificationPreferences.sound} statusLabel={notificationPreferences.sound ? t.settingsNotifyEnabled : t.settingsNotifyDisabled} onChange={() => updateNotificationPreference('sound')} />
+            <NotificationToggle title={t.settingsNotifyVisual} description={t.settingsNotifyVisualDesc} checked={notificationPreferences.visual} statusLabel={notificationPreferences.visual ? t.settingsNotifyEnabled : t.settingsNotifyDisabled} onChange={() => updateNotificationPreference('visual')} />
+            <div className="flex justify-end pt-2"><button type="button" onClick={() => void playNotificationSound()} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"><Eye size={14}/>{t.settingsNotifyTestSound}</button></div>
+          </div>
+        </div>}
 
         {section === 'security' && <>
           <form onSubmit={changePassword} className="grid gap-4 sm:grid-cols-2">

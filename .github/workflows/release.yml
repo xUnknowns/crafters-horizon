@@ -4,16 +4,20 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   publish-desktop:
-    name: Publish desktop (${{ matrix.platform }})
+    name: Build desktop (${{ matrix.platform }})
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - platform: ubuntu-latest
@@ -82,35 +86,97 @@ jobs:
           tagName: v__VERSION__
           releaseName: Crafters Horizon v__VERSION__
           releaseBody: "See the assets below to download and install this version."
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
           uploadWorkflowArtifacts: false
 
-      - name: Package all platform bundles into one archive
+      - name: Stage user-facing installers and updater files
         shell: bash
         env:
           PLATFORM: ${{ matrix.artifact }}
         run: |
           set -euo pipefail
           bundle_dir="src-tauri/target/release/bundle"
-          archive="$GITHUB_WORKSPACE/Crafters-Horizon-${PLATFORM}.zip"
           test -d "$bundle_dir"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            powershell.exe -NoProfile -Command "Compress-Archive -Path 'src-tauri/target/release/bundle/*' -DestinationPath '$archive' -Force"
-          else
-            zip -qr "$archive" "$bundle_dir"
-          fi
-          test -s "$archive"
+          package_dir="$GITHUB_WORKSPACE/release-package/$PLATFORM"
+          mkdir -p "$package_dir"
+
+          copy_files() {
+            local source_dir="$1" destination_dir="$2" pattern="$3"
+            mkdir -p "$destination_dir"
+            if [[ -d "$source_dir" ]]; then
+              while IFS= read -r -d '' file; do
+                cp "$file" "$destination_dir/"
+              done < <(find "$source_dir" -maxdepth 1 -type f -name "$pattern" -print0)
+            fi
+          }
+
+          case "$PLATFORM" in
+            linux)
+              copy_files "$bundle_dir/appimage" "$package_dir/installers/appimage" '*.AppImage*'
+              copy_files "$bundle_dir/deb" "$package_dir/installers/deb" '*.deb*'
+              copy_files "$bundle_dir/rpm" "$package_dir/installers/rpm" '*.rpm*'
+              cat > "$package_dir/README.txt" <<'EOF'
+Linux installers:
+- AppImage: make the file executable, then run it.
+- DEB: for Debian/Ubuntu-based distributions.
+- RPM: for Fedora and other RPM-based distributions.
+Signature files (.sig) are included beside their matching packages.
+EOF
+              ;;
+            macos)
+              copy_files "$bundle_dir/dmg" "$package_dir/installers/dmg" '*.dmg'
+              copy_files "$bundle_dir/macos" "$package_dir/updater" '*.app.tar.gz*'
+              mkdir -p "$package_dir/installers/app"
+              if [[ -d "$bundle_dir/macos" ]]; then
+                while IFS= read -r -d '' app_bundle; do
+                  cp -R "$app_bundle" "$package_dir/installers/app/"
+                done < <(find "$bundle_dir/macos" -maxdepth 1 -type d -name '*.app' -print0)
+              fi
+              cat > "$package_dir/README.txt" <<'EOF'
+macOS installers:
+- Open the DMG and follow its installation instructions.
+- Alternatively, copy the Crafters Horizon.app bundle to Applications.
+The updater directory contains the signed app archive used by the in-app updater.
+EOF
+              ;;
+            windows)
+              copy_files "$bundle_dir/msi" "$package_dir/installers/msi" '*.msi*'
+              copy_files "$bundle_dir/nsis" "$package_dir/installers/nsis" '*.exe*'
+              cat > "$package_dir/README.txt" <<'EOF'
+Windows installers:
+- NSIS: run the setup EXE.
+- MSI: use for managed or organization deployments.
+Signature files (.sig) are included beside their matching packages.
+EOF
+              ;;
+          esac
+
+          test -n "$(find "$package_dir" -type f ! -name README.txt -print -quit)"
 
       - name: Upload one grouped artifact for this platform
         uses: actions/upload-artifact@v4
         with:
           name: Crafters-Horizon-${{ matrix.artifact }}
-          path: Crafters-Horizon-${{ matrix.artifact }}.zip
+          path: release-package/${{ matrix.artifact }}/
           if-no-files-found: error
-          compression-level: 0
+
+      - name: Create clean grouped release archive
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.artifact }}
+        run: |
+          set -euo pipefail
+          archive="$GITHUB_WORKSPACE/Crafters-Horizon-${PLATFORM}.zip"
+          package_dir="$GITHUB_WORKSPACE/release-package/$PLATFORM"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            powershell.exe -NoProfile -Command "Compress-Archive -Path 'release-package/windows/*' -DestinationPath '$archive' -Force"
+          else
+            (cd "$package_dir" && zip -qr "$archive" .)
+          fi
+          test -s "$archive"
 
       - name: Attach grouped archive to the GitHub release
         shell: bash
@@ -126,3 +192,18 @@ jobs:
             release_tag="v${version}"
           fi
           gh release upload "$release_tag" "Crafters-Horizon-${PLATFORM}.zip" --clobber
+
+  publish-release:
+    name: Publish release after all platforms are ready
+    needs: publish-desktop
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the completed draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          release_id="$(gh api "repos/${REPOSITORY}/releases/tags/${RELEASE_TAG}" --jq .id)"
+          gh api --method PATCH "repos/${REPOSITORY}/releases/${release_id}" -F draft=false
